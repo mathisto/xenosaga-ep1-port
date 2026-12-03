@@ -13,7 +13,7 @@ section and field that differ. Exit status 0 when the streams are identical.
 --cross-build compares captures of two different builds (Linux and Windows,
 or two commits): it also leaves out the fields that hold host addresses,
 which differ between builds by nature: views.camera_addr, raw.callsite,
-misses.callsite, and the instance's callsite and owner (the raw pointer;
+misses.callsite, and the instance's callsite, owner and model_addr (raw pointers;
 instance_id is build-independent when the writer sets SCN_WRITER_STABLE_IDS).
 """
 import argparse
@@ -27,7 +27,7 @@ import scene_lib as sl  # noqa: E402
 
 TIMING = ('ee_ns_hooks', 'ee_ns_serialize', 't_flush_begin_ns', 't_flush_end_ns')
 HOST = {'views': ('camera_addr',), 'raw': ('callsite',), 'misses': ('callsite',),
-        'inst': ('callsite', 'owner')}
+        'inst': ('callsite', 'owner', 'model_addr')}
 SECTIONS = (('views', sl.VIEW), ('inst', sl.INST), ('draws', sl.DRAW), ('lights', sl.LIGHT), ('fogs', sl.FOG),
             ('misses', sl.MISS), ('device', sl.DEV), ('raw', sl.RAW), ('proreal', sl.PROREAL))
 

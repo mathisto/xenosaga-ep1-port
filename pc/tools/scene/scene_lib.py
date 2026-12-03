@@ -143,3 +143,30 @@ class MatrixTables:
         while len(self.order) > self.keep:
             self.maps.pop(self.order.pop(0), None)
         return out
+
+
+def image_frames(ticks):
+    """Tick number -> the first displayed frame that shows the tick's image.
+
+    The tick header's present is the displayed-frame counter when the tick
+    was built (pc_video_frame_no() at the nml flush), not the frame its image
+    is in. The VIF1 chain the tick built runs on the device thread during a
+    later frame; its ScnDeviceStat (in a later tick's device section, tick =
+    the building tick) records the counter when the walk ended, and in
+    deterministic mode the GS has drawn the chain by then, so the image is
+    displayed from frame device.present + 1 until the next tick's image.
+    Measured over a 9,100-frame det run (v3s-a): 4,444 of 4,451 ticks show
+    at present + 3 and 7 at present + 2 (after a slow game frame); of the
+    3,071 ticks with model draws, the image changed at exactly
+    device.present + 1 for 3,070 (the other one drew the same picture). Ticks whose chain record is not in the list (the last
+    one or two of a piece) are missing from the result. A paused game re-sends
+    its last chains every frame (records with mscal_model 0 naming old ticks);
+    only the first record of a tick counts.
+    """
+    out = {}
+    for t in ticks:
+        for d in t.device:
+            k = int(d['tick'])
+            if k and k not in out:      # the first walk of its chain
+                out[k] = int(d['present']) + 1
+    return out

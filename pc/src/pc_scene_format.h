@@ -135,7 +135,11 @@ typedef struct ScnTickHeader {
     uint32_t tick;              /* recorder flush counter */
     uint32_t game_frame;        /* the game's FrameCount (frames rendered) */
     uint32_t vsync;             /* pc_vsync_counter() at the flush */
-    uint32_t present;           /* displayed frame number (shot file numbers) */
+    uint32_t present;           /* displayed-frame counter (shot file numbers) when the tick was
+                                   built. Not the frame its image is in: that is the
+                                   ScnDeviceStat.present + 1 of the first device record naming
+                                   this tick (in a later tick), in det mode present + 3 in steady
+                                   play, present + 2 after a slow game frame (scene_lib.image_frames) */
     uint32_t flush_in_frame;    /* >0 when the game flushed twice in one frame */
     uint32_t n_views, n_inst, n_draw, n_matrix, n_light, n_fog, n_miss, n_device, n_raw;
     uint32_t off_views, off_inst, off_draw, off_matrix, off_light, off_fog, off_miss, off_device, off_raw;
@@ -280,7 +284,8 @@ typedef struct ScnDeviceStat {  /* from the device thread: one VIF1 packet chain
     uint32_t mscal_kick;        /* MSCALs into GsKick / GsKickWide */
     uint32_t direct_codes;      /* VIF DIRECT/DIRECTHL codes (PATH2 GIF data) */
     uint32_t verts_path[4];     /* GS vertex kicks by GIF path (1 = VU1 XGKICK) since the last chain */
-    uint32_t present;           /* displayed frame when the walk ended */
+    uint32_t present;           /* displayed-frame counter when the walk ended; in det mode the
+                                   GS has drawn the chain then, and frame present + 1 shows it */
 } ScnDeviceStat;
 
 typedef struct ScnRawStat {     /* a raw-GS producer seen this tick: return address and count */
