@@ -119,6 +119,9 @@ void xglDmaDirectNormal(u32 channel, u32 address, u32 count)
 
     if (channel >= XGL_DMA_DIRECT_CHANNELS)
         return;
+#ifdef XENO_PC
+    PC_SCENE(pc_scene_raw(4, __builtin_return_address(0), (int)count));
+#endif
     dma = tbl[channel];
     while (dma->control & DMA_CHCR_STR)
         ;
@@ -138,6 +141,9 @@ void xglDmaDirectSrcChain(u32 channel, u32 address)
 
     if (channel >= XGL_DMA_DIRECT_CHANNELS)
         return;
+#ifdef XENO_PC
+    PC_SCENE(pc_scene_raw(5, __builtin_return_address(0), (int)channel));
+#endif
     dma = tbl[channel];
     while (dma->control & DMA_CHCR_STR)
         ;

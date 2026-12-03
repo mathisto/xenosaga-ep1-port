@@ -938,6 +938,9 @@ static void ACT_modelDrawSub(Actor *actor)
         nmlModelSetShadowHeight(0.0f);
     }
     /* Draws through the actor's own model when flag 0x4000 is set, else through the shared model entry. */
+#ifdef XENO_PC
+    PC_SCENE_OWNER(actor);
+#endif
     if ((actor->flags & 0x4000) != 0) {
         MDL_draw(&actor->model[0].model, matrixBuffer);
         nmlModelGetGblPosition(&actor->globalPosition);
@@ -948,6 +951,9 @@ static void ACT_modelDrawSub(Actor *actor)
         nmlModelEntry(model);
         nmlModelGetGblPosition(&actor->globalPosition);
     }
+#ifdef XENO_PC
+    PC_SCENE_OWNER(0);
+#endif
     (void)move;
     (void)scaleVector;
 }

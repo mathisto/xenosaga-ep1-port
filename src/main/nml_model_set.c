@@ -272,6 +272,47 @@ extern void nmlFilterStealthMake(int, f32, void *, LayoutSlot *);
 extern f32 tanf(f32);
 extern int nmlModelCalcClipStudio(Vector4 *, int);
 static float deapth_for_studio(int studio, Vector4 *position, float scale);
+#ifdef XENO_PC
+/* pc/src/pc_scene.c reads these structures by offset */
+_Static_assert(__builtin_offsetof(LayoutStore, fields.lightNormalMatrix) == 0x40, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.place) == 0x80, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.pointPosition) == 0x100, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.pointColor) == 0x140, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.fogColor) == 0x1c0, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.fogPara) == 0x1d0, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.multiplyColor) == 0x200, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.transparency) == 0x220, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.texture) == 0x240, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.alpha) == 0x248, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.render_status) == 0x250, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.model) == 0x254, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.weightedMatrices) == 0x258, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.window) == 0x27c, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.renderLevel) == 0x2b0, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.fogIntensity) == 0x2f0, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.viewportAlpha) == 0x300, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.viewportFlags) == 0x310, "scene capture");
+_Static_assert(__builtin_offsetof(NmlModelBlock, flags) == 0x20, "scene capture");
+_Static_assert(__builtin_offsetof(NmlModelBlock, dataOffset) == 0x24, "scene capture");
+_Static_assert(__builtin_offsetof(NmlModelBlock, dataSize) == 0x28, "scene capture");
+_Static_assert(__builtin_offsetof(NmlModelBlock, matrixIndices) == 0x30, "scene capture");
+_Static_assert(__builtin_offsetof(NmlModelBlock, materialFlags) == 0xc0, "scene capture");
+_Static_assert(__builtin_offsetof(NmlModelBlock, multiplyColor) == 0x100, "scene capture");
+_Static_assert(__builtin_offsetof(NmlModelBlock, translationX) == 0x110, "scene capture");
+_Static_assert(sizeof(NmlModelBlock) == 0x190, "scene capture");
+_Static_assert(__builtin_offsetof(NmlModel, blockCount) == 0x44, "scene capture");
+_Static_assert(__builtin_offsetof(NmlModel, weightedMatrixOffset) == 0x50, "scene capture");
+_Static_assert(__builtin_offsetof(NmlModel, blockOffsets) == 0xb0, "scene capture");
+_Static_assert(__builtin_offsetof(StudioCamera, nearClip) == 0x20, "scene capture");
+_Static_assert(__builtin_offsetof(StudioCamera, screenOffset) == 0x70, "scene capture");
+_Static_assert(__builtin_offsetof(StudioCamera, screenScale) == 0x80, "scene capture");
+_Static_assert(__builtin_offsetof(StudioCamera, fov) == 0x94, "scene capture");
+_Static_assert(__builtin_offsetof(StudioCamera, rotation) == 0xa0, "scene capture");
+_Static_assert(__builtin_offsetof(StudioCamera, position) == 0xd0, "scene capture");
+_Static_assert(__builtin_offsetof(StudioCamera, cameraToWorldMatrix) == 0x170, "scene capture");
+_Static_assert(__builtin_offsetof(StudioCamera, viewMatrix) == 0x470, "scene capture");
+extern XglPacket *xglPacketGetCurrent(void);
+#endif
 extern void nmlPacketAddGsZbuf(int);
 extern void nmlPacketAddGsFBA(int);
 extern void nmlPacketAddGsPixeltest(int);
@@ -2221,6 +2262,9 @@ void nmlModelDirectSend(int mode, const void *data, int count)
 {
     NmlDirectRecord *entry;
 
+#ifdef XENO_PC
+    PC_SCENE(pc_scene_raw(1, __builtin_return_address(0), count));
+#endif
     if (s_nPacketSignal != 0) {
         return;
     }
@@ -3581,6 +3625,9 @@ void nmlModelEntry(NmlModel *model)
                 LAYOUT_S32(0x264) = 0;
                 layout = nmlPacketSetAttributeData16N(&s_inLayout, 0x32);
                 s_apModelLayout[s_nModel] = layout;
+#ifdef XENO_PC
+                PC_SCENE(pc_scene_entry(1, s_nModel, layout, model, __builtin_return_address(0)));
+#endif
                 if (s_inMapHandle[0] != 0) {
                     s_inMapHandle[1] = (int)layout;
                 }
@@ -3798,6 +3845,9 @@ void nmlModelEntryEffect(NmlModel *model)
         alphaAdded = 0;
         nonAlphaAdded = 0;
         s_apModelLayout[s_nModel] = layout;
+#ifdef XENO_PC
+        PC_SCENE(pc_scene_entry(2, s_nModel, layout, model, __builtin_return_address(0)));
+#endif
         if (s_nAlphaGroup < NML_GROUP_LIMIT) {
             s_aAlphaGroup[s_nAlphaGroup].firstBlock = (short)(NML_BLOCK_POOL_LAST - s_nBlocksAlpha);
             s_aAlphaGroup[s_nAlphaGroup].blockCount = 0;
@@ -3901,6 +3951,9 @@ void nmlModelEntryCard(NmlModel *model)
         __builtin_memset(&alphaAdded, 0, sizeof(alphaAdded));
         __builtin_memset(&nonAlphaAdded, 0, sizeof(nonAlphaAdded));
         s_apModelLayout[s_nModel] = layout;
+#ifdef XENO_PC
+        PC_SCENE(pc_scene_entry(3, s_nModel, layout, model, __builtin_return_address(0)));
+#endif
         if (s_nAlphaGroup < NML_GROUP_LIMIT) {
             s_aAlphaGroup[s_nAlphaGroup].firstBlock = (short)(NML_BLOCK_POOL_LAST - s_nBlocksAlpha);
             s_aAlphaGroup[s_nAlphaGroup].blockCount = 0;
@@ -4092,6 +4145,9 @@ static int nmlModelRenderProreal(LayoutStore *model, int frame)
                 break;
             }
             nmlPacketAddGsFlush();
+#ifdef XENO_PC
+            PC_SCENE(pc_scene_draw(5, -1, &entry->block, layout));
+#endif
             nmlPacketAddExecProg(&entry->block,
                                  layout, 1, 0);
             layout->fields.render_status &= ~NML_RENDER_PROREAL;
@@ -4167,6 +4223,9 @@ render_body:
             if (result != 0) {
                 break;
             }
+#ifdef XENO_PC
+            PC_SCENE(pc_scene_draw(4, -1, material, layout));
+#endif
             nmlPacketAddExecProg(material,
                                  layout, 0, 0);
             layout->fields.render_status &= ~NML_RENDER_TEXTURE_PASS;
@@ -4297,6 +4356,9 @@ static int nmlModelRenderDrop(NmlBlockGroup *range,
                 if (partsResult != 0) {
                     break;
                 }
+#ifdef XENO_PC
+                PC_SCENE(pc_scene_draw(6, -1, block, layout));
+#endif
                 nmlPacketAddExecProg(block, layout, 0, 0);
                 layout->slots[0x94].i &= ~NML_RENDER_DROP_PASS;
             }
@@ -4404,6 +4466,9 @@ static int nmlModelFlushSubNonAlpha(int viewport, StudioCamera *camera)
                 if ((result = nmlPacketAddParts(material, layout, camera)) != 0) {
                     break;
                 }
+#ifdef XENO_PC
+                PC_SCENE(pc_scene_draw(1, viewport, material, layout));
+#endif
                 nmlPacketAddExecProg(material, layout, 0, 0);
         }
     }
@@ -4497,6 +4562,9 @@ static int nmlModelFlushSubAlpha(int viewport, StudioCamera *camera)
             }
             nmlPacketAddPixelControl(material, layout, viewport | 0x30000);
             nmlPacketAddGsFlush();
+#ifdef XENO_PC
+            PC_SCENE(pc_scene_draw(2, viewport, material, layout));
+#endif
             nmlPacketAddExecProg(material, layout, 1, 1);
         }
 
@@ -4611,6 +4679,9 @@ static int nmlModelFlushSubAlpha(int viewport, StudioCamera *camera)
                       strstr(material->name, eyeMaterialName) != 0))) {
                     nmlPacketAddReflectParam(material, layout);
                 }
+#ifdef XENO_PC
+                PC_SCENE(pc_scene_draw(3, viewport, material, layout));
+#endif
                 nmlPacketAddExecProg(material, layout, 1, 0);
             }
 
@@ -4655,6 +4726,9 @@ static int nmlModelFlushSub(int viewport)
     if (camera == 0) {
         return 0;
     }
+#ifdef XENO_PC
+    PC_SCENE(pc_scene_view(viewport, camera));
+#endif
     nmlPacketAddScreen(camera);
     nmlPacketGsInit();
     nmlPacketAddGsScissor(
@@ -4850,6 +4924,9 @@ void nmlModelFlush(void)
     int subwindow_index;
     unsigned int game_flags;
 
+#ifdef XENO_PC
+    PC_SCENE(pc_scene_flush(0, 0));
+#endif
     if (s_nRenderCancel == 0) {
         int back_buffer_mode = s_inBackBuffer[5];
         switch (back_buffer_mode) {
@@ -4981,6 +5058,9 @@ void nmlModelFlush(void)
     } else {
         s_nRenderCancel = 0;
     }
+#ifdef XENO_PC
+    PC_SCENE(pc_scene_flush(1, xglPacketGetCurrent()));
+#endif
     nmlModelFlushClear();
 }
 

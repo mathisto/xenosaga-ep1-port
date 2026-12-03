@@ -917,7 +917,13 @@ void MapDraw(void)
         } else {
             nmlModelSetClip(2);
         }
+#ifdef XENO_PC
+        PC_SCENE_OWNER(resource);
+#endif
         nmlModelEntry(resource->culling_map);
+#ifdef XENO_PC
+        PC_SCENE_OWNER(0);
+#endif
     }
 }
 

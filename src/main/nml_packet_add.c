@@ -1550,6 +1550,9 @@ int nmlPacketAddParts(const NmlModelBlock *block,
     int code;
     int size;
 
+#ifdef XENO_PC
+    PC_SCENE(pc_scene_count(1));
+#endif
     proreal = model->fields.proreal;
     if (model->fields.prorealOverride != 0)
         proreal = model->fields.prorealOverride;
@@ -1813,6 +1816,9 @@ static int add_exec_prog(NmlModelBlock *material, LayoutStore *model,
     u32 *type7_programs;
     u32 program;
 
+#ifdef XENO_PC
+    program = 0;
+#endif
     type1_programs = s_aUcodeTbl[program_index].programs[0];
     type2_programs = s_aUcodeTbl[program_index].programs[1];
     type3_programs = s_aUcodeTbl[program_index].programs[2];
@@ -2018,6 +2024,9 @@ static int add_exec_prog(NmlModelBlock *material, LayoutStore *model,
         break;
     }
 
+#ifdef XENO_PC
+    PC_SCENE(pc_scene_prog(s_nProgType, program_index, program, result));
+#endif
     return result;
 }
 
@@ -2030,6 +2039,9 @@ void nmlPacketAddExecProg(NmlModelBlock *material,
                           int allow_extended_programs,
                           int add_transform_data)
 {
+#ifdef XENO_PC
+    PC_SCENE(pc_scene_count(2));
+#endif
     if (add_transform_data) {
         if (!add_exec_prog(material, model, 0))
             return;
@@ -2093,6 +2105,9 @@ void nmlPacketAddTransData(NmlModelBlock *material)
 
     selected.sdk = xglPacketGetCurrent();
     s_pPacket = selected;
+#ifdef XENO_PC
+    PC_SCENE(pc_scene_transdata(material, __builtin_return_address(0)));
+#endif
     /* The span starts dataOffset bytes into the block (32-bit EE addresses). */
     sceVif1PkRef(selected.sdk, (void *)(material->dataOffset + (u32)material),
                  material->dataSize / 16, 0, 0, 0);

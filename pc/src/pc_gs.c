@@ -1191,6 +1191,8 @@ int gs_trace_draws;
  * (post-processing strips, screen copies). */
 int pc_widescreen;
 static int cur_path;                    /* GIF path of the data being parsed */
+extern int pc_scene_on;                 /* pc_scene.c: vertex kicks by path */
+extern volatile uint32_t pc_scene_kicks[4];
 static uint32_t ws_fb_page[2];          /* the two display buffers (FBP, 2048-word pages) */
 static uint32_t ws_fbw;                 /* their width in 64-pixel units */
 static uint32_t ws_fbh;                 /* and height in lines */
@@ -2407,6 +2409,8 @@ static void vertex_kick(uint32_t x, uint32_t y, uint32_t z, uint32_t f, int draw
     v.u = cur_u / 16.0f; v.v = cur_v / 16.0f;
 
     gs_stat_kicks++;
+    if (pc_scene_on)
+        pc_scene_kicks[cur_path & 3]++;
     switch (type) {
     case 0:     /* point */
         if (draw)

@@ -39,6 +39,11 @@ __attribute__((constructor)) static void pc_core_init(void)
     setvbuf(stdout, NULL, _IOLBF, 0);   /* game printf lines in order with [pc] logs, even in a pipe */
 #endif
     pc_log("Xenosaga Episode I PC port (step 2 build): platform layer up, game main() next");
+    {
+        extern void pc_scene_init(void);
+
+        pc_scene_init();    /* XENO_PC_SCENE_CAPTURE */
+    }
 }
 
 /* XENO_PC_TIMING_LOG=1: every log line starts with the wall-clock

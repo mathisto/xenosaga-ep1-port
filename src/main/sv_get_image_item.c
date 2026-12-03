@@ -1608,7 +1608,13 @@ void svDrawModel(SvModelDrawItem *item, void *place)
     }
     nmlModelSetClip(1);
     nmlModelSetPlace(place);
+#ifdef XENO_PC
+    PC_SCENE_OWNER(item);
+#endif
     nmlModelEntryEffect(item->image.model);
+#ifdef XENO_PC
+    PC_SCENE_OWNER(0);
+#endif
 }
 
 /*

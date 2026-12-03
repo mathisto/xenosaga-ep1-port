@@ -21,4 +21,20 @@ extern char __executable_start[], etext[];
 #define PC_IS_CODE_ADDRESS(address) \
     ((unsigned int)(address) >= (unsigned int)__executable_start && (unsigned int)(address) < (unsigned int)etext)
 
+/* Scene capture (pc/src/pc_scene.c): hooks at the nml model flush. Off
+ * unless XENO_PC_SCENE_CAPTURE is set; then pc_scene_on is 1. The owner is
+ * the actor, map unit, map or effect item a caller is about to enter. */
+extern int pc_scene_on;
+extern unsigned int pc_scene_owner;
+void pc_scene_entry(int kind, int index, const void *layout, const void *model, const void *callsite);
+void pc_scene_view(int viewport, const void *camera);
+void pc_scene_draw(int pass, int viewport, const void *block, const void *layout);
+void pc_scene_prog(int family, int row, unsigned int program, int added);
+void pc_scene_transdata(const void *block, const void *callsite);
+void pc_scene_count(int what);
+void pc_scene_flush(int end, const void *packet);
+void pc_scene_raw(int chokepoint, const void *callsite, int qwords);
+#define PC_SCENE(call) do { if (pc_scene_on) call; } while (0)
+#define PC_SCENE_OWNER(p) (pc_scene_owner = (unsigned int)(p))
+
 #endif /* PC_PRELUDE_H */

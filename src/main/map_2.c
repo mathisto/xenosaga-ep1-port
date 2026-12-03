@@ -292,7 +292,13 @@ void MAP_drawUnitAt(MapUnitRecord *unit)
             if (unit->flags & MAP_UNIT_FLAG_SHADOW_MAP) {
                 nmlModelSetShadowMapEntry();
             }
+#ifdef XENO_PC
+            PC_SCENE_OWNER(unit);
+#endif
             nmlModelEntry(model);
+#ifdef XENO_PC
+            PC_SCENE_OWNER(0);
+#endif
             nmlModelGetGblPosition(&unit->globalPosition);
         }
         draw = unit->draw;

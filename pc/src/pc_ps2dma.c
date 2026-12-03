@@ -74,7 +74,24 @@ void pc_dma_bad_vif(uint32_t code)
                (dma1_hist[k & 31].t0 >> 28) & 7, dma1_hist[k & 31].t0 & 0xFFFF);
 }
 
+static void walk_chain_inner(int channel, uint32_t tadr, int tte);
+
+/* scene capture (pc_scene.c): what each VIF1 packet chain sent to VU1 and the GIF */
+extern int pc_scene_on;
+void pc_scene_dev_chain(int end, uint32_t start);
+
 static void walk_chain(int channel, uint32_t tadr, int tte)
+{
+    int rec = pc_scene_on && channel == 1;
+
+    if (rec)
+        pc_scene_dev_chain(0, tadr);
+    walk_chain_inner(channel, tadr, tte);
+    if (rec)
+        pc_scene_dev_chain(1, tadr);
+}
+
+static void walk_chain_inner(int channel, uint32_t tadr, int tte)
 {
     uint32_t asr[2], start = tadr, hist[24][3];
     int sp = 0;

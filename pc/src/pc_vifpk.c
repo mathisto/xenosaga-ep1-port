@@ -125,9 +125,22 @@ static void pk_close_direct(PcVifPk *p)
     *v += (uint32_t)(((char *)p->cur - 4 - (char *)v) >> 2) >> 2;
 }
 
-void sceVif1PkOpenDirectCode(PcVifPk *p, int mode) { pk_open_direct(p, mode, 0x50000000u, 0xD0000000u); }
+extern int pc_scene_on;                 /* pc_scene.c: raw GS producers */
+void pc_scene_raw(int chokepoint, const void *callsite, int qwords);
+
+void sceVif1PkOpenDirectCode(PcVifPk *p, int mode)
+{
+    if (pc_scene_on)
+        pc_scene_raw(2, __builtin_return_address(0), 0);
+    pk_open_direct(p, mode, 0x50000000u, 0xD0000000u);
+}
 void sceVif1PkCloseDirectCode(PcVifPk *p) { pk_close_direct(p); }
-void sceVif1PkOpenDirectHLCode(PcVifPk *p, int mode) { pk_open_direct(p, mode, 0x51000000u, 0xD1000000u); }
+void sceVif1PkOpenDirectHLCode(PcVifPk *p, int mode)
+{
+    if (pc_scene_on)
+        pc_scene_raw(3, __builtin_return_address(0), 0);
+    pk_open_direct(p, mode, 0x51000000u, 0xD1000000u);
+}
 void sceVif1PkCloseDirectHLCode(PcVifPk *p) { pk_close_direct(p); }
 
 void sceVif1PkOpenGifTag(PcVifPk *p, pc_quad tag)

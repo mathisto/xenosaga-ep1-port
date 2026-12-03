@@ -1339,6 +1339,11 @@ static void do_unpack(uint32_t code, const uint32_t *data)
 unsigned long long pc_tsc_vifcat[4];      /* unpack, direct, mpg, other */
 
 static void vif_exec_inner(uint32_t code, const uint32_t *data);
+#ifndef VU1_GEN
+extern int pc_scene_on;                         /* pc_scene.c */
+extern uint32_t pc_scene_dev_direct;
+void pc_scene_dev_mscal(uint32_t pairs);
+#endif
 
 /* last VIF1 commands, dumped once when a VU1 program or kick goes wrong */
 static struct { uint32_t code, cl, wl, tops, d0, d1; const void *src; } vif_hist[64];
@@ -1390,7 +1395,13 @@ static void vif_exec_inner(uint32_t code, const uint32_t *data)
     case 0x06: break;   /* MSKPATH3 */
     case 0x07: vif.mark = imm; break;
     case 0x10: case 0x11: case 0x13: break;    /* FLUSHE/FLUSH/FLUSHA: VU1 already done */
-    case 0x14: case 0x15: vif_start_vu(imm, 0); break;
+    case 0x14: case 0x15:
+#ifndef VU1_GEN
+        if (pc_scene_on)
+            pc_scene_dev_mscal(imm);
+#endif
+        vif_start_vu(imm, 0);
+        break;
     case 0x17: vif_start_vu(0, 1); break;
     case 0x20: vif.mask = data[0]; break;
     case 0x30: memcpy(vif.row, data, 16); break;
@@ -1419,6 +1430,10 @@ static void vif_exec_inner(uint32_t code, const uint32_t *data)
         break;
     }
     case 0x50: case 0x51:
+#ifndef VU1_GEN
+        if (pc_scene_on)
+            pc_scene_dev_direct++;
+#endif
         gif_transfer(2, data, imm ? imm : 65536);
         break;
     default:
