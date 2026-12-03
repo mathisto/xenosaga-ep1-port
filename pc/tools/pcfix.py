@@ -25,6 +25,10 @@ that cannot be expressed with a define:
      order, and so is every call to it in the TU: the k-th float argument
      goes to the k-th float parameter, the k-th integer one to the k-th
      integer parameter, extra arguments last (--sigdb, from sigscan.py).
+  6. --label-prefix P (the Windows build: P is `_`): an assembler name given
+     to a declaration, `extern T x __asm__("name");` (from game sources or
+     from step 4), becomes `__asm__("Pname")`. C symbols on PE/COFF i386
+     carry a leading underscore, and an explicit assembler name bypasses it.
 """
 import json
 import os
@@ -687,8 +691,29 @@ def fix_float_arg_order(toks, origin, db, unit):
     return fixed
 
 
+# a declaration's assembler name: after the declarator (an identifier or `]`),
+# followed by `;`, `,`, `=` or attributes; asm statements are never matched
+ASM_LABEL = re.compile(r'(?<=[\w\]])(\s*(?:__asm__|__asm|asm)\s*\(\s*")([A-Za-z_.$][\w.$]*)'
+                       r'(?="\s*\)\s*(?:[;,=]|__attribute__))')
+
+
+def prefix_asm_labels(text, prefix):
+    """Step 6: prefix every declaration's assembler name; returns (text, names)."""
+    names = []
+
+    def sub(m):
+        names.append(m.group(2))
+        return m.group(1) + prefix + m.group(2)
+    return ASM_LABEL.sub(sub, text), names
+
+
 def main():
     args = sys.argv[1:]
+    label_prefix = ''
+    if '--label-prefix' in args:
+        k = args.index('--label-prefix')
+        label_prefix = args[k + 1]
+        del args[k:k + 2]
     rep_path = None
     if '--report' in args:
         k = args.index('--report')
@@ -719,8 +744,11 @@ def main():
     report['quadword_rewrites'] = quads
     report['renamed'] = renamed
     report['ee_va_start'] = va_fixed
+    text = untokenize(toks, trailing)
+    if label_prefix:
+        text, report['asm_labels_prefixed'] = prefix_asm_labels(text, label_prefix)
     with open(out_path, 'w') as fh:
-        fh.write(untokenize(toks, trailing))
+        fh.write(text)
     if rep_path:
         with open(rep_path, 'w') as fh:
             json.dump(report, fh, indent=1)

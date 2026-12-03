@@ -25,6 +25,11 @@ them into one executable, so this script:
 
 Everything it could not resolve is left undefined for the platform layer and
 listed in build-pc/ovl/link_glue.json.
+
+--target win32 (pc/windows/README.md) does the same on the COFF objects of
+i686-w64-mingw32: C names carry a leading `_` in the object files, which the
+glue strips when it reads them and adds back to every name it writes
+(objcopy, the thunks, the ld script); the thunks use COFF directives.
 """
 import argparse
 import bisect
@@ -37,8 +42,11 @@ import sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 UNITS = ['main', 'ov01', 'ov02', 'ov10', 'ov11', 'ov12']
 # defined by the pc/ platform layer even though the PS2 image has them as data
-PLATFORM_OWNED = {'_impure_ptr', '_gp'}
+PLATFORM_OWNED = {'_impure_ptr', '_gp', '__main'}   # __main: MinGW's constructor call in main()
 OVL_IDS = {'ov01': 1, 'ov02': 2, 'ov10': 10, 'ov11': 11, 'ov12': 12}
+# set by --target: the C symbol prefix of the object format, and its objcopy
+PFX = ''
+OBJCOPY = 'objcopy'
 
 _RE_TXT = re.compile(r'^\s*([A-Za-z_][\w.$]*)\s*=\s*(0x[0-9A-Fa-f]+)\s*;')
 _RE_PROVIDE_ABS = re.compile(r'PROVIDE\(\s*"?([\w.$]+)"?\s*=\s*(0x[0-9A-Fa-f]+)\s*\)')
@@ -187,11 +195,78 @@ def load_addresses():
     return addrs, rel
 
 
+def coff_syms(path):
+    """readelf_sections / readelf_syms for a COFF object (i686 MinGW): the
+    same (name, value, size, type, bind, ndx, file) tuples, C names without
+    their `_`. COFF has no symbol sizes: a defined symbol extends to the next
+    one in its section (or the section end); type FUNC comes from the COFF
+    function type, OBJECT is any other symbol in a section without code."""
+    import struct
+    with open(path, 'rb') as fh:
+        d = fh.read()
+    nsec, _, symoff, nsym, opthdr = struct.unpack_from('<HIIIH', d, 2)
+    strtab = symoff + 18 * nsym
+
+    def name8(raw):
+        if raw[:4] == b'\0\0\0\0':
+            off = struct.unpack_from('<I', raw, 4)[0]
+            return d[strtab + off:d.index(b'\0', strtab + off)].decode('latin-1')
+        return raw.rstrip(b'\0').decode('latin-1')
+
+    secs, sec_size, sec_code = {}, {}, {}
+    for k in range(nsec):
+        h = 20 + opthdr + 40 * k
+        nm = d[h:h + 8].rstrip(b'\0').decode('latin-1')
+        if nm.startswith('/'):
+            off = int(nm[1:])
+            nm = d[strtab + off:d.index(b'\0', strtab + off)].decode('latin-1')
+        secs[str(k + 1)] = nm
+        sec_size[k + 1] = struct.unpack_from('<I', d, h + 16)[0]
+        sec_code[k + 1] = bool(struct.unpack_from('<I', d, h + 36)[0] & 0x20)
+    raw = []
+    cur_file = None
+    k = 0
+    while k < nsym:
+        e = symoff + 18 * k
+        nm = name8(d[e:e + 8])
+        value, secno, typ, scl, naux = struct.unpack_from('<IhHBB', d, e + 8)
+        if scl == 103:                                  # C_FILE: the name is in the aux records
+            cur_file = d[e + 18:e + 18 + 18 * naux].rstrip(b'\0').decode('latin-1')
+        elif scl in (2, 3) and nm.startswith('_') and not (scl == 3 and naux):
+            raw.append([nm[1:], value, secno, typ, scl, cur_file])
+        elif scl == 105 and nm.startswith('_'):         # weak external: undefined here
+            raw.append([nm[1:], 0, 0, 0, 2, cur_file])
+        k += 1 + naux
+    starts = {}
+    for (nm, value, secno, typ, scl, f) in raw:
+        if secno > 0:
+            starts.setdefault(secno, set()).add(value)
+    starts = {sn: sorted(v) for sn, v in starts.items()}
+    out = []
+    for (nm, value, secno, typ, scl, f) in raw:
+        bind = 'GLOBAL' if scl == 2 else 'LOCAL'
+        if secno == 0:
+            out.append((nm, value, value, 'OBJECT' if value else 'NOTYPE', bind, 'COM' if value else 'UND', f))
+            continue
+        if secno < 0:
+            out.append((nm, value, 0, 'NOTYPE', bind, 'ABS', f))
+            continue
+        lst = starts[secno]
+        i = bisect.bisect_right(lst, value)
+        size = (lst[i] if i < len(lst) else sec_size[secno]) - value
+        kind = 'FUNC' if (typ & 0x30) == 0x20 else 'NOTYPE' if sec_code[secno] else 'OBJECT'
+        out.append((nm, value, size, kind, bind, str(secno), f))
+    return secs, out
+
+
 class PcObj:
     def __init__(self, path):
         self.path = path
-        self.secs = readelf_sections(path)
-        self.syms = readelf_syms(path)
+        if PFX:
+            self.secs, self.syms = coff_syms(path)
+        else:
+            self.secs = readelf_sections(path)
+            self.syms = readelf_syms(path)
         self.defined = {}
         self.local = {}
         self.undef = set()
@@ -261,8 +336,12 @@ class RetailFile:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out-dir', required=True)
+    ap.add_argument('--target', choices=('linux32', 'win32'), default='linux32')
     ap.add_argument('objs', nargs='+')
     args = ap.parse_args()
+    global PFX, OBJCOPY
+    if args.target == 'win32':
+        PFX, OBJCOPY = '_', 'i686-w64-mingw32-objcopy'
     os.chdir(ROOT)
     os.makedirs(args.out_dir, exist_ok=True)
     objs = {}
@@ -293,7 +372,12 @@ def main():
             if sname == name and not (unit in objs and name in objs[unit].local):
                 continue
             rec = objs[unit].lookup(sname, sym[5]) if unit in objs else None
-            if rec and rec[0] and rec[3] == 'OBJECT' and (off < rec[2] or off == 0):
+            size = rec[2] if rec else 0
+            if PFX and sym[1]:
+                # COFF sizes are only "up to the next symbol": the PS2 object's
+                # own size (the layouts are the same) bounds them
+                size = min(size, sym[1])
+            if rec and rec[0] and rec[3] == 'OBJECT' and (off < size or off == 0):
                 return (unit, rec[0], rec[1] + off, sname, off, rec[2])
         return None
 
@@ -413,22 +497,26 @@ def main():
             continue
         for (cu, fn, rec) in targets:
             add_syms[cu].append((f'_pcovl_{cu}_{name}', rec[0], rec[1]))
-        S.append(f'\t.globl {name}\n\t.type {name},@function\n{name}:')
-        S.append('\tmovl pc_ovl_current, %eax')
+        if PFX:
+            S.append(f'\t.globl {PFX}{name}\n\t.def {PFX}{name}; .scl 2; .type 32; .endef\n{PFX}{name}:')
+        else:
+            S.append(f'\t.globl {name}\n\t.type {name},@function\n{name}:')
+        S.append(f'\tmovl {PFX}pc_ovl_current, %eax')
         for (cu, fn, rec) in targets[1:]:
-            S.append(f'\tcmpl ${OVL_IDS.get(cu, 0)}, %eax\n\tje _pcovl_{cu}_{name}')
-        S.append(f'\tjmp _pcovl_{targets[0][0]}_{name}')
-        S.append(f'\t.size {name}, .-{name}')
+            S.append(f'\tcmpl ${OVL_IDS.get(cu, 0)}, %eax\n\tje {PFX}_pcovl_{cu}_{name}')
+        S.append(f'\tjmp {PFX}_pcovl_{targets[0][0]}_{name}')
+        if not PFX:
+            S.append(f'\t.size {name}, .-{name}')
     # write unit objects
     for u, o in objs.items():
         out = os.path.join(args.out_dir, f'{u}.o')
-        cmd = ['objcopy']
+        cmd = [OBJCOPY]
         for (name, sec, val) in add_syms[u]:
             if u in OVL_IDS and sec in ('.data', '.bss'):
                 sec = f'pc_{u}_{sec[1:]}'
-            cmd += ['--add-symbol', f'{name}={sec}:{val:#x},global']
+            cmd += ['--add-symbol', f'{PFX}{name}={sec}:{val:#x},global']
         for n in localize[u]:
-            cmd += ['--localize-symbol', n]
+            cmd += ['--localize-symbol', PFX + n]
         if u in OVL_IDS:
             # Own section names for the overlay's .data/.bss, so the linker
             # emits __start_/__stop_ symbols and the platform layer can reset
@@ -438,13 +526,14 @@ def main():
         cmd += [o.path, out]
         subprocess.run(cmd, check=True)
 
-    S.append('\t.section .note.GNU-stack,"",@progbits')
+    if not PFX:
+        S.append('\t.section .note.GNU-stack,"",@progbits')
     with open(os.path.join(args.out_dir, 'ovl_thunks.S'), 'w') as fh:
         fh.write('\n'.join(S) + '\n')
     with open(os.path.join(args.out_dir, 'abs_syms.ld'), 'w') as fh:
         fh.write('/* Generated by pc/tools/link_glue.py: integer constants spelled as symbols. */\n')
         for n, v in sorted(absolute.items()):
-            fh.write(f'{n} = {v:#x};\n')
+            fh.write(f'{PFX}{n} = {v:#x};\n')
     with open(os.path.join(args.out_dir, 'ps2_data.c'), 'w') as fh:
         fh.write('/* Generated by pc/tools/link_glue.py: data the C sources name but only\n'
                  ' * the PS2 image holds (anonymous literals, scaffold data), copied byte for\n'
