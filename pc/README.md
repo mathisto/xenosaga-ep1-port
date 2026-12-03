@@ -136,6 +136,12 @@ and two deterministic runs write the same stream apart from timing fields
 (`pc/tools/det/scene_cmp.py`). `pc/tools/scene/scene_trim.py` cuts a
 self-contained piece out of a capture.
 
+The renderer side of the ring, live, is `xrender live` in the HD renderer
+(the launcher starts it for the HD window). `XENO_PC_EE_STATS=<file>` writes
+one CSV row per game frame at exit (`frame,busy_us,wall_us`: the EE host
+thread's wall time and that time minus its idle waits, in normal mode), which
+is how we measured what the live link costs the game.
+
 ## Launcher and AppImage
 
 `pc/tools/appimage/make_appimage.sh` packs the game, the settings launcher
