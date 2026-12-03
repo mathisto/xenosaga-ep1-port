@@ -108,6 +108,9 @@ static void gif_dma_normal(const void *data, uint32_t qwc)
     REG32(0x1000A020) = qwc;
     REG32(0x1000A010) = (a & 0x70000000u) == 0x70000000u ? ((a & 0x0FFFFFFFu) | 0x80000000u) : (a & 0x0FFFFFFFu);
     REG32(0x1000A000) = 0x101;
+    if (pc_det_on)      /* deterministic test mode: done before the game goes on (pc_prelude.h) */
+        while (REG32(0x1000A000) & 0x100)
+            ;
 }
 
 int sceGsPutDrawEnv(const uint64_t *env)

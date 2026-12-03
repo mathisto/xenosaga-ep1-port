@@ -104,6 +104,38 @@ pad buttons `NAME[+NAME][/frames]`, `shot NAME`, `fight` (a battle with the firs
 half-buffers the EE did not fill in time, and per second: key-ons, voices sounding,
 hard voice cuts, routing, peak levels and core volumes; times are on the SPU2 sample clock).
 
+### Deterministic test mode
+
+`XENO_PC_DETERMINISTIC=1` (off by default) runs the game on virtual time
+instead of the wall clock, so the same scripted input (`XENO_PC_AUTOPAD`,
+`XENO_PC_CONTROL`) gives byte-identical displayed frames and game state on
+every run, however busy the host is (`pc/src/pc_det.c` lists what it changes:
+vsync, the IOP sample clock, DMA, the RTC and the movie clock follow the field
+count; there is no audio device). It runs unpaced, as fast as the host allows.
+For comparing runs:
+
+- `XENO_PC_SHOT_HASH=<file>`: one line per displayed frame, `frame w h hash`
+  (XXH3-64 of the RGB bytes); `pc/tools/det/frames_cmp.py` compares runs.
+- `XENO_PC_DET_TRACE=<file>` with `XENO_PC_DET_RANGES=<file>` (written by
+  `pc/tools/det/det_ranges.py build-pc`): per game frame, hashes of EE RAM in
+  64 KiB chunks, the game's data and bss, the scratchpad, VU0 and the IOP
+  driver's memory, plus counters of cross-thread calls
+  (`XENO_PC_DET_TRACE_EVERY=<n>` thins it out). `pc/tools/det/det_cmp.py` names
+  the first frame and the symbols where two runs part;
+  `XENO_PC_DET_DUMP=<dir>` with `XENO_PC_DET_DUMP_FRAMES=a,b` writes the raw
+  regions at those frames for a byte-level comparison (`det_cmp.py --dumps`).
+- `XENO_PC_EXIT_FRAME=<n>` exits at displayed frame n;
+  `XENO_PC_SHOT_RANGES=a-b,c-d` limits the PPM dumps to those ranges.
+- Run under `setarch i686 -R` so host pointers the game stores (thread
+  stacks, IOP buffers) are the same in every run.
+
+The scene recorder (`XENO_PC_SCENE_CAPTURE=<ring>`, `pc/src/pc_scene.c`,
+reader `pc/tools/scene/scene_reader.c`) takes `XENO_PC_SCENE_LOCKSTEP=1`: each
+snapshot waits until the reader has the previous one, so nothing is dropped
+and two deterministic runs write the same stream apart from timing fields
+(`pc/tools/det/scene_cmp.py`). `pc/tools/scene/scene_trim.py` cuts a
+self-contained piece out of a capture.
+
 ## Launcher and AppImage
 
 `pc/tools/appimage/make_appimage.sh` packs the game, the settings launcher

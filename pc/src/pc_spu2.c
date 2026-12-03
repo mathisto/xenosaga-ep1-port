@@ -126,6 +126,10 @@ void pc_spu2_open(void)
         pc_log("audio: disabled (XENO_PC_NO_AUDIO); sound timing follows the wall clock");
         return;
     }
+    if (pc_det_on) {            /* the IOP clock is virtual (pc_det.c): nothing may pace it */
+        pc_log("audio: disabled (deterministic test mode); sound timing follows the vsync count");
+        return;
+    }
     /* Without a window nobody reads SDL events, so SDL must not turn SIGINT /
      * SIGTERM into SDL_QUIT events (the process would ignore them). */
     if (!SDL_WasInit(SDL_INIT_VIDEO))

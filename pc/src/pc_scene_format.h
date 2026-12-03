@@ -15,11 +15,26 @@
  *                           ScnAsset records (mesh blocks, models, textures)
  *                           sent once each, keyed by content hash
  *
- * Snapshots are latest-wins: the writer never waits. A reader that falls
- * behind by more than slot_count - 1 ticks loses the oldest ones (it sees a
- * gap in seq); a slot overwritten while it is being copied is detected by
- * its seq changing (seqlock). Assets are never resent unless the reader asks
- * (resend_request) after the writer lapped it in the arena.
+ * Snapshots are latest-wins by default: the writer never waits. A reader
+ * that falls behind by more than slot_count - 1 ticks loses the oldest ones
+ * (it sees a gap in seq); a slot overwritten while it is being copied is
+ * detected by its seq changing (seqlock). Assets are never resent unless the
+ * reader asks (resend_request) after the writer lapped it in the arena.
+ *
+ * Lockstep (writer_flags & SCN_WRITER_LOCKSTEP, XENO_PC_SCENE_LOCKSTEP=1):
+ * the writer waits for a reader to attach (reader_pid) before the first
+ * snapshot and, before each later one, until the reader has consumed the
+ * previous one (reader_seq == seq - 1). Nothing is dropped or lapped, and
+ * every delta_base_seq is seq - 1, so two deterministic runs
+ * (XENO_PC_DETERMINISTIC=1) write the same stream apart from timing fields.
+ * The writer gives up lockstep (and logs it) when the reader exits or stalls
+ * for 10 s.
+ *
+ * Version history:
+ *   1  phase 3 (scene-capture fb96104).
+ *   2  phase 4: ScnRingHeader gains reader_pid and writer_flags (from its
+ *      padding; the header stays 4 KiB); ScnTickHeader.pad[0] becomes flags
+ *      (SCN_WRITER_*). A version 1 stream reads as version 2 with all three 0.
  */
 #ifndef PC_SCENE_FORMAT_H
 #define PC_SCENE_FORMAT_H
@@ -27,7 +42,12 @@
 #include <stdint.h>
 
 #define SCN_MAGIC "XSCNRNG1"
-#define SCN_VERSION 1
+#define SCN_VERSION 2
+
+enum {                          /* ScnRingHeader.writer_flags, ScnTickHeader.flags */
+    SCN_WRITER_LOCKSTEP = 1,    /* the writer waits for the reader (see above) */
+    SCN_WRITER_DETERMINISTIC = 2/* the game runs in deterministic test mode */
+};
 
 typedef struct ScnRingHeader {
     char magic[8];
@@ -46,7 +66,9 @@ typedef struct ScnRingHeader {
                                            tables it sent; 2: the tables only */
     uint32_t writer_pid;
     uint64_t writer_start_ns;           /* CLOCK_MONOTONIC (Windows: QPC in ns) */
-    uint8_t pad[4096 - 96];
+    volatile uint32_t reader_pid;       /* v2, written by the reader once attached; 0 again when it exits */
+    uint32_t writer_flags;              /* v2, SCN_WRITER_* */
+    uint8_t pad[4096 - 104];
 } ScnRingHeader;
 
 typedef struct ScnSlotHeader {
@@ -118,7 +140,8 @@ typedef struct ScnTickHeader {
     uint64_t delta_base_seq;    /* matrix tables marked "same" are those of this
                                    snapshot (the one the reader last consumed);
                                    ~0 = none, every table is sent */
-    uint32_t pad[2];
+    uint32_t flags;             /* v2: SCN_WRITER_* in force for this tick */
+    uint32_t pad;
 } ScnTickHeader;
 
 typedef struct ScnView {

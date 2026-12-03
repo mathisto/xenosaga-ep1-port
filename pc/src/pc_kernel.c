@@ -19,7 +19,9 @@
  *
  * When every game thread is blocked the scheduler idles: it waits for the next
  * interrupt-side event and retries; after PC_DEADLOCK_SECONDS with no thread
- * ready it prints every thread's state and exits.
+ * ready it prints every thread's state and exits. In the deterministic test
+ * mode (pc_det.c) it hands the host CPU to the device thread instead, which
+ * advances the IOP and the vsync clock and then releases it.
  *
  * Windows: each thread is a Fiber (pc_win32.c) instead of a ucontext; the
  * boot thread is the main host thread converted to one.
@@ -205,6 +207,12 @@ static void reschedule(void)
         next = pick_ready();
         if (next)
             break;
+        if (pc_det_on) {
+            /* lockstep (pc_det.c): the device thread runs the IOP and the
+             * clock while every EE thread is blocked, then releases us */
+            pc_det_ee_wait(1);
+            continue;
+        }
         if (!idle_since)
             idle_since = time(NULL);
         else if (time(NULL) - idle_since >= PC_DEADLOCK_SECONDS) {
@@ -535,6 +543,34 @@ void pc_kernel_yield(void)
 {
     pc_kernel_poll_interrupts();
     preempt_check();
+    if (pc_det_on) {
+        /* a spin waiting for the IOP: let the device thread settle or advance
+         * it (it stops at the IOP's next answer, or at the next vsync) */
+        pc_det_count_add(PC_DET_YIELD_WAITS, 1);
+        pc_det_ee_wait(1);
+        pc_kernel_poll_interrupts();
+        preempt_check();
+    }
+}
+
+/* Any thread: interrupt-side signals or wakeups are queued for the EE. */
+int pc_kernel_intr_pending(void)
+{
+    int n;
+
+    pthread_mutex_lock(&pc_intr_lock);
+    n = pc_intr_nsignal + pc_intr_nwakeup;
+    pthread_mutex_unlock(&pc_intr_lock);
+    return n != 0;
+}
+
+/* EE thread, deterministic mode: wait for one lockstep round outside the
+ * scheduler (host-blocking waits such as pc_iop_wait_server) and take the
+ * interrupts it queued. */
+void pc_kernel_det_idle(void)
+{
+    pc_det_ee_wait(1);
+    pc_kernel_poll_interrupts();
 }
 
 void pc_kernel_dump(void) { dump_threads("state dump"); }

@@ -132,6 +132,9 @@ void xglDmaDirectNormal(u32 channel, u32 address, u32 count)
         dma->memory_address = (address & DMA_SPR_OFFSET_MASK) + DMA_SPR_FLAG;
     *DMAC_STAT = 1U << channel;
     dma->control = DMA_CHCR_STR | DMA_CHCR_TTE | DMA_CHCR_DIR;
+#ifdef XENO_PC
+    PC_DET_DMA_WAIT(&dma->control);
+#endif
 }
 
 /* Starts a source-chain transfer on a direct channel, beginning at the DMA tag at `address`. */
@@ -154,6 +157,9 @@ void xglDmaDirectSrcChain(u32 channel, u32 address)
         dma->tag_address = (address & DMA_SPR_OFFSET_MASK) + DMA_SPR_FLAG;
     *DMAC_STAT = 1U << channel;
     dma->control = DMA_CHCR_STR | DMA_CHCR_TTE | DMA_CHCR_MOD_CHAIN | DMA_CHCR_DIR;
+#ifdef XENO_PC
+    PC_DET_DMA_WAIT(&dma->control);
+#endif
 }
 
 void xglDmaBufferReset(XglDmaBuffer *buffer, u32 *address)

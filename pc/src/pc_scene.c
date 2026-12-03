@@ -22,6 +22,8 @@
  *   XENO_PC_SCENE_ARENA_MB=<n>     asset arena (default 128 MiB)
  *   XENO_PC_SCENE_VERIFY=<n>       every n ticks re-hash every drawn block and
  *                                  texture and log content that changed
+ *   XENO_PC_SCENE_LOCKSTEP=1       wait for the reader at every snapshot: no
+ *                                  drops, deterministic deltas (pc_scene_format.h)
  */
 #include "pc_platform.h"
 #include "pc_scene_format.h"
@@ -32,7 +34,9 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
@@ -103,6 +107,7 @@ static ScnRingHeader *hdr;
 static uint8_t *ring_base;
 static uint64_t slot_size;
 static uint32_t verify_every;
+static uint32_t writer_flags;   /* SCN_WRITER_* */
 
 static uint64_t now_ns(void)
 {
@@ -226,6 +231,13 @@ void pc_scene_init(void)
         return;
     }
     verify_every = getenv("XENO_PC_SCENE_VERIFY") ? (uint32_t)atoi(getenv("XENO_PC_SCENE_VERIFY")) : 0;
+    if (getenv("XENO_PC_SCENE_LOCKSTEP") && *getenv("XENO_PC_SCENE_LOCKSTEP") == '1')
+        writer_flags |= SCN_WRITER_LOCKSTEP;
+    if (pc_det_on)
+        writer_flags |= SCN_WRITER_DETERMINISTIC;
+    hdr->writer_flags = writer_flags;
+    if (writer_flags & SCN_WRITER_LOCKSTEP)
+        pc_log("scene capture: lockstep (XENO_PC_SCENE_LOCKSTEP=1): every snapshot waits for the reader");
     tsc_calibrate();
     pc_scene_on = 1;
 }
@@ -627,6 +639,19 @@ void pc_scene_dev_chain(int end, uint32_t start)
             dev_kicks_last[k] = now;
         }
         dev_cur.present = pc_video_frame_no();
+        if (pc_det_on) {
+            /* deterministic test mode: the GIF thread's vertex counts are
+             * complete for this chain only once the GS has caught up */
+            extern void gs_flush(void);
+
+            gs_flush();
+            for (k = 0; k < 4; k++) {
+                uint32_t now = pc_scene_kicks[k];
+
+                dev_cur.verts_path[k] += now - dev_kicks_last[k];
+                dev_kicks_last[k] = now;
+            }
+        }
         if (dev_w - dev_r < 256) {
             dev_ring[dev_w & 255] = dev_cur;
             __atomic_store_n(&dev_w, dev_w + 1, __ATOMIC_RELEASE);
@@ -759,6 +784,64 @@ static void verify_assets(void)
     pc_log("scene capture verify at tick %u: %u blocks re-hashed, %u changed", cur_tick, n, bad);
 }
 
+static int reader_alive(uint32_t pid)
+{
+#ifdef _WIN32
+    HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    int alive;
+
+    if (!h)
+        return 0;
+    alive = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+    CloseHandle(h);
+    return alive;
+#else
+    return kill((pid_t)pid, 0) == 0 || errno != ESRCH;
+#endif
+}
+
+static void lockstep_off(const char *why)
+{
+    writer_flags &= ~(uint32_t)SCN_WRITER_LOCKSTEP;
+    hdr->writer_flags = writer_flags;
+    pc_log("scene capture: lockstep off at tick %u: %s", cur_tick, why);
+}
+
+/* Lockstep: before snapshot seq, wait until a reader is attached and has
+ * consumed snapshot seq - 1. A reader that exits or stalls for 10 s (30 s to
+ * attach) ends lockstep; the stream goes on latest-wins. */
+static void lockstep_wait(uint64_t seq)
+{
+    uint64_t t0 = now_ns(), limit = (hdr->reader_pid ? 10ull : 30ull) * 1000000000ull;
+    uint32_t spins = 0;
+
+    while (writer_flags & SCN_WRITER_LOCKSTEP) {
+        uint32_t pid = __atomic_load_n(&hdr->reader_pid, __ATOMIC_ACQUIRE);
+
+        if (pid && __atomic_load_n(&hdr->reader_seq, __ATOMIC_ACQUIRE) + 1 == seq)
+            return;
+        if (pid ? !reader_alive(pid) : seq > 0) {
+            lockstep_off(pid ? "the reader exited" : "the reader detached");
+            return;
+        }
+        if (now_ns() - t0 > limit) {
+            lockstep_off(pid ? "the reader stalled for 10 s" : "no reader attached in 30 s");
+            return;
+        }
+        if (++spins < 64)
+            continue;
+#ifdef _WIN32
+        Sleep(0);
+#else
+        {
+            struct timespec ts = { 0, 20000 };
+
+            nanosleep(&ts, NULL);
+        }
+#endif
+    }
+}
+
 static void reset_tick(void)
 {
     n_entries = n_culled = n_draws = n_views = n_misses = n_raws = 0;
@@ -806,6 +889,7 @@ void pc_scene_flush(int end, const void *packet)
         static uint64_t base_ids[MAX_ENTRIES];
 
         cur_tick++;
+        lockstep_wait(seq);
         tsc_calibrate();
         {
             uint32_t resend = hdr->resend_request;
@@ -1018,6 +1102,13 @@ void pc_scene_flush(int end, const void *packet)
         w += n_misses * sizeof(ScnMiss);
 
         th->off_device = (uint32_t)(w - pay);
+        if (pc_det_on) {
+            /* deterministic test mode: the chains started so far are walked
+             * before their records are taken */
+            extern void pc_dma_quiesce(void);
+
+            pc_dma_quiesce();
+        }
         {
             uint32_t r = dev_r, wr = __atomic_load_n(&dev_w, __ATOMIC_ACQUIRE), n = 0;
 
@@ -1051,6 +1142,7 @@ void pc_scene_flush(int end, const void *packet)
         th->t_flush_begin_ns = flush_begin_ns;
         th->t_flush_end_ns = t0;
         th->delta_base_seq = prev_base_seq;
+        th->flags = writer_flags;
         if (draws_dropped)
             pc_log("scene capture: tick %u dropped %u draws (more than %d)", cur_tick, draws_dropped, MAX_DRAWS);
 

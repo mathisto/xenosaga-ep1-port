@@ -56,6 +56,8 @@ int sceCdRead(int lbn, int sectors, void *destination, void *read_mode)
     }
     if (pread(fd, destination, (size_t)sectors * 2048, (off_t)lbn * 2048) < 0)
         pc_log("sceCdRead(%d, %d) failed", lbn, sectors);
+    pc_det_count_add(PC_DET_CD_READS, 1);
+    pc_det_count_add(PC_DET_CD_SECTORS, (uint32_t)sectors);
     return 1;
 }
 
@@ -190,7 +192,15 @@ int sceCdReadClock(unsigned char *clock)
     struct tm tm;
 
 #define BCD(v) (unsigned char)((((v) / 10) << 4) | ((v) % 10))
-    localtime_r(&t, &tm);
+    if (pc_det_on) {
+        /* deterministic test mode: 2003-02-25 12:00:00 plus the fields so far */
+        extern unsigned int pc_vsync_counter(void);
+
+        t = (time_t)1046174400 + (time_t)((uint64_t)pc_vsync_counter() * 1001 / 60000);
+        gmtime_r(&t, &tm);
+    } else {
+        localtime_r(&t, &tm);
+    }
     clock[0] = 0;
     clock[1] = BCD(tm.tm_sec);
     clock[2] = BCD(tm.tm_min);
@@ -217,6 +227,7 @@ int sceCdStRead(int sectors, void *buffer, int mode, int *result)
         *result = 0;
     if (!pc_st_running || !iso_read(pc_st_lbn, buffer, sectors))
         return 0;
+    pc_det_count_add(PC_DET_CD_SECTORS, (uint32_t)sectors);
     pc_st_lbn += sectors;
     return sectors;
 }

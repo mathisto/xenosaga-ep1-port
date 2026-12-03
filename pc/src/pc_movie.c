@@ -83,6 +83,8 @@ static double since(const struct timespec *t)
 
 static int alive(void)
 {
+    if (pc_det_on)              /* no wall clock in the deterministic test mode */
+        return mv.active && mv.calls > 0;
     return mv.active && mv.calls > 0 && since(&mv.last_play) < ALIVE_SECONDS;
 }
 
@@ -255,6 +257,8 @@ static int ring_push(const uint8_t *buf, int r)
 {
     int off = 0;
 
+    if (pc_det_on)              /* movie sound is not mixed in the deterministic test mode: */
+        return 1;               /* the mixer runs on virtual time and must not hold up ffmpeg */
     while (off < r) {
         int n, at;
 
@@ -737,6 +741,21 @@ int pc_movie_play(int *frame)
     mv.calls++;
     pthread_mutex_lock(&mv.lock);
     t = mv.has_audio ? mv.played / 48000.0 : mv.wall_time;
+    if (pc_det_on) {
+        /* deterministic test mode: the movie clock is the vsync count since
+         * the first call, and the frames up to it are waited for */
+        extern unsigned int pc_vsync_counter(void);
+        static unsigned int first_vsync;
+
+        if (mv.calls == 1)
+            first_vsync = pc_vsync_counter();
+        t = (double)(pc_vsync_counter() - first_vsync) * 1001.0 / 60000.0;
+        target = (int)(t * mv.fps);
+        while (!mv.vid_eof && mv.count < MOVIE_SLOTS &&
+               (mv.count == 0 || mv.slot_index[(mv.head + mv.count - 1) % MOVIE_SLOTS] < target))
+            pthread_cond_wait(&mv.cond, &mv.lock);
+        pc_det_count_add(PC_DET_MOVIE_FRAMES, 1);
+    }
     target = (int)(t * mv.fps);
     while (mv.count > 0 && mv.slot_index[mv.head] <= target) {
         if (mv.count == 1 || mv.slot_index[(mv.head + 1) % MOVIE_SLOTS] > target) {
@@ -748,7 +767,7 @@ int pc_movie_play(int *frame)
         mv.count--;
         pthread_cond_broadcast(&mv.cond);
     }
-    done = mv.vid_eof && mv.count == 0 && (!mv.has_audio || (mv.aud_eof && mv.ring_fill == 0));
+    done = mv.vid_eof && mv.count == 0 && (pc_det_on || !mv.has_audio || (mv.aud_eof && mv.ring_fill == 0));
     pthread_mutex_unlock(&mv.lock);
     if (frame)
         *frame = target;

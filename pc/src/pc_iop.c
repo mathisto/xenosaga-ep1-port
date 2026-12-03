@@ -103,8 +103,10 @@ int pc_sif_call_ee(unsigned int rpc_number, unsigned int cmd, const void *send, 
         }
     }
     pthread_mutex_unlock(&pc_sif_lock);
-    if (ok)
+    if (ok) {
+        pc_det_count_add(PC_DET_EE_CALLS, 1);
         iWakeupThread(thread);
+    }
     return ok;
 }
 

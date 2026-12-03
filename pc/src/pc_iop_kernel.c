@@ -15,7 +15,8 @@
  *  - Emulated time is the SPU2's 48 kHz sample clock (1 sample = 768 IOP
  *    cycles at 36.864 MHz). The loop advances it as fast as the audio device
  *    consumes samples (or by the wall clock without audio), firing the timer
- *    at its due sample.
+ *    at its due sample. In the deterministic test mode (pc_det.c) the
+ *    device thread steps it instead, field by field, while the EE waits.
  *  - EE -> IOP RPC: the calling EE thread blocks on an EE semaphore (other EE
  *    threads, including the EE RPC server, keep running); the IOP server
  *    thread runs the request and signals it.
@@ -345,13 +346,14 @@ void *iop_AllocSysMemory(int mode, unsigned int size, void *address)
         return NULL;
 #endif
     memset(p, 0, size);
+    pc_det_iopmem(p, size);     /* hashed by the state trace (pc_det.c) */
     return p;
 }
 
 #ifdef _WIN32
-int iop_FreeSysMemory(void *p) { _aligned_free(p); return 0; }
+int iop_FreeSysMemory(void *p) { pc_det_iopmem(p, 0); _aligned_free(p); return 0; }
 #else
-int iop_FreeSysMemory(void *p) { free(p); return 0; }
+int iop_FreeSysMemory(void *p) { pc_det_iopmem(p, 0); free(p); return 0; }
 #endif
 int iop_QueryMaxFreeMemSize(void) { return 0x100000; }
 int iop_RegisterLibraryEntries(void *library) { (void)library; return 0; }
@@ -606,6 +608,8 @@ int iop_sceSifCallRpc(IopRpcClient *client, int cmd, int mode, void *send, int s
         it[icur].wait_flag = &done;
         block();
     } else {
+        if (pc_det_on)          /* would wait for an EE that only runs between IOP steps */
+            pc_log("iop: RPC 0x%x from interrupt context in deterministic mode (deadlocks)", client->opaque[0]);
         while (!__atomic_load_n(&done, __ATOMIC_ACQUIRE))
             usleep(100);
     }
@@ -668,12 +672,89 @@ static void settle(void)
     }
 }
 
+/* ---- deterministic test mode (pc_det.c): the IOP runs only when asked ---- */
+
+extern int pc_kernel_intr_pending(void);
+static pthread_mutex_t det_iop_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t det_iop_cond = PTHREAD_COND_INITIALIZER;
+static int det_iop_cmd, det_iop_stop, det_iop_ready;
+static uint64_t det_iop_target;
+
+/* Advances the sample clock to target in the same steps as the free-running
+ * loop; with stop_on_ee, returns at the first sample after which the EE has
+ * an answer (an RPC reply or an IOP -> EE call) waiting. */
+static void iop_advance(uint64_t target, int stop_on_ee)
+{
+    while (pc_iop_samples < target) {
+        uint64_t end = pc_iop_samples + 64, t = timer_next_sample();
+
+        if (end > target)
+            end = target;
+        if (t < end)
+            end = t > pc_iop_samples ? t : pc_iop_samples + 1;
+        pc_spu2_run((int)(end - pc_iop_samples));
+        pc_iop_samples = end;
+        timer_fire();
+        settle();
+        if (stop_on_ee && pc_kernel_intr_pending())
+            break;
+    }
+}
+
+static void det_iop_loop(void)
+{
+    settle();
+    pthread_mutex_lock(&det_iop_lock);
+    det_iop_ready = 1;
+    pthread_cond_broadcast(&det_iop_cond);
+    pthread_mutex_unlock(&det_iop_lock);
+    for (;;) {
+        uint64_t target;
+        int stop;
+
+        pthread_mutex_lock(&det_iop_lock);
+        while (!det_iop_cmd)
+            pthread_cond_wait(&det_iop_cond, &det_iop_lock);
+        target = det_iop_target;
+        stop = det_iop_stop;
+        pthread_mutex_unlock(&det_iop_lock);
+        settle();
+        if (target)
+            iop_advance(target, stop);
+        pthread_mutex_lock(&det_iop_lock);
+        det_iop_cmd = 0;
+        pthread_cond_broadcast(&det_iop_cond);
+        pthread_mutex_unlock(&det_iop_lock);
+    }
+}
+
+/* Device thread: the IOP is up and runs on request. */
+int pc_iop_det_active(void) { return __atomic_load_n(&det_iop_ready, __ATOMIC_ACQUIRE); }
+
+/* Device thread, while the EE waits: settle the IOP (target 0), or advance it
+ * to sample target; returns when it is done. */
+void pc_iop_det_step(uint64_t target, int stop_on_ee)
+{
+    pthread_mutex_lock(&det_iop_lock);
+    det_iop_target = target;
+    det_iop_stop = stop_on_ee;
+    det_iop_cmd = 1;
+    pthread_cond_broadcast(&det_iop_cond);
+    while (det_iop_cmd)
+        pthread_cond_wait(&det_iop_cond, &det_iop_lock);
+    pthread_mutex_unlock(&det_iop_lock);
+}
+
 static void *iop_main(void *unused)
 {
     (void)unused;
     pc_spu2_open();
     iop_SsdStart(0, NULL);
     iop_start();
+    if (pc_det_on) {
+        det_iop_loop();
+        return NULL;
+    }
     for (;;) {
         uint64_t target;
 
@@ -727,11 +808,23 @@ void pc_iop_boot(void)
     if (iop_booted)
         return;
     iop_booted = 1;
+    if (pc_det_on) {
+        /* the IOP clock starts at this field; the EE waits for the driver's init */
+        extern unsigned int pc_vsync_counter(void);
+
+        pc_iop_samples = pc_det_field_sample(pc_vsync_counter());
+    }
     if (pthread_create(&th, NULL, iop_main, NULL) != 0) {
         pc_log("iop: cannot start the IOP thread");
         return;
     }
     pthread_detach(th);
+    if (pc_det_on) {
+        pthread_mutex_lock(&det_iop_lock);
+        while (!det_iop_ready)
+            pthread_cond_wait(&det_iop_cond, &det_iop_lock);
+        pthread_mutex_unlock(&det_iop_lock);
+    }
     pc_log("iop: sound driver (SSD/RSSD from src/audio) started");
 }
 
@@ -745,7 +838,13 @@ int pc_iop_wait_server(unsigned int id)
         for (i = 0; i < IOP_MAX_SERVER; i++)
             if (__atomic_load_n(&iop_registered[i], __ATOMIC_ACQUIRE) == id)
                 return 1;
-        usleep(1000);
+        if (pc_det_on) {        /* the IOP moves only in lockstep rounds */
+            extern void pc_kernel_det_idle(void);
+
+            pc_kernel_det_idle();
+        } else {
+            usleep(1000);
+        }
     }
     pc_log("iop: RPC server 0x%x never registered", id);
     return 0;
@@ -794,6 +893,7 @@ int pc_iop_call(unsigned int rpc, int fno, void *send, int ssize, void *recv, in
     c.recv = recv;
     c.rsize = rsize;
     c.ee_sema = ee_sema_pool[slot];
+    pc_det_count_add(PC_DET_IOP_CALLS, 1);
     pthread_mutex_lock(&iop_lock);
     if (mail_tail)
         mail_tail->next = &c;
@@ -811,5 +911,6 @@ int pc_iop_call(unsigned int rpc, int fno, void *send, int ssize, void *recv, in
 /* IOP side: the request is answered; wake the EE thread waiting in pc_iop_call. */
 void pc_iop_call_done(PcIopCall *c)
 {
+    pc_det_count_add(PC_DET_IOP_REPLIES, 1);
     iSignalSema(c->ee_sema);
 }

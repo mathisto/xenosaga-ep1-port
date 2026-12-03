@@ -714,6 +714,13 @@ static void xglRenderSyncMove(void)
     if (VSyncCount >= RENDER_VSYNC_LATE) {
         sRender.frame_delta = 1;
     }
+#ifdef XENO_PC
+    {   /* XENO_PC_DET_TRACE: hashes of the game state once a frame (pc_det.c) */
+        extern void pc_det_frame(unsigned int game_frame, unsigned int vsyncs_seen);
+
+        pc_det_frame(FrameCount, VSyncCount);
+    }
+#endif
     VSyncCount = 0;
 }
 

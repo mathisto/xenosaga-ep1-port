@@ -162,6 +162,76 @@ static void dmac_poll(void)
     (void)ps2_ptr;
 }
 
+/* One vsync: the displayed frame, GS_CSR, the game's callback, the counter. */
+static void raise_vsync(void)
+{
+    {
+        unsigned long long t0 = __builtin_ia32_rdtsc();
+        pc_video_present();
+        pc_tsc_present += __builtin_ia32_rdtsc() - t0;
+    }
+    REG(GS_CSR) = (REG(GS_CSR) ^ GS_CSR_FIELD) | GS_CSR_VSINT | GS_CSR_FINISH;
+    if (pc_vsync_cb)
+        pc_vsync_cb();
+    pthread_mutex_lock(&vs_lock);
+    pc_vsync_count++;
+    pthread_cond_broadcast(&vs_cond);
+    pthread_mutex_unlock(&vs_lock);
+}
+
+/*
+ * Deterministic test mode (pc_det.c): no wall clock. While the EE runs, the
+ * DMAC is served as usual (the EE only ever waits for a transfer, so when it
+ * finishes does not change what the EE sees). Once the EE waits (no ready
+ * thread, a yield in a spin, or sceGsSyncV), everything it started is
+ * finished, the IOP settles, and the IOP clock advances to the start of the
+ * next field; an IOP answer the idle EE can take stops it early and the EE
+ * runs first. At the field boundary the vsync is raised.
+ */
+static void det_device_loop(void)
+{
+    extern int pc_iop_det_active(void);
+    extern void pc_iop_det_step(uint64_t target, int stop_on_ee);
+    extern uint64_t pc_iop_samples;
+    extern int pc_kernel_intr_pending(void);
+    uint64_t field = 0;
+
+    for (;;) {
+        int st;
+
+        while ((st = pc_det_ee_state()) == 0) {
+            struct timespec nap = { 0, 20000 };
+
+            dmac_poll();
+            gs_mem_sync_service();
+            nanosleep(&nap, NULL);
+        }
+        dmac_poll();            /* twice: GIF drains the MFIFO before SPR fills it */
+        dmac_poll();
+        gs_mem_sync_service();
+        if (pc_iop_det_active()) {
+            uint64_t target = pc_det_field_sample(field + 1);
+
+            pc_iop_det_step(0, 0);                      /* settle at the current sample */
+            if (st == 1 && pc_kernel_intr_pending()) {
+                pc_det_ee_release();
+                continue;
+            }
+            if (pc_iop_samples < target) {
+                pc_iop_det_step(target, st == 1);
+                if (st == 1 && pc_kernel_intr_pending()) {
+                    pc_det_ee_release();
+                    continue;
+                }
+            }
+        }
+        raise_vsync();
+        field++;
+        pc_det_count_add(PC_DET_VSYNCS, 1);
+        pc_det_ee_release();
+    }
+}
+
 static void *device_thread(void *arg)
 {
     struct timespec next;
@@ -169,6 +239,10 @@ static void *device_thread(void *arg)
 
     (void)arg;
     pc_video_init();
+    if (pc_det_on) {
+        det_device_loop();
+        return NULL;
+    }
     clock_gettime(CLOCK_MONOTONIC, &next);
     for (;;) {
         struct timespec now;
@@ -190,18 +264,7 @@ static void *device_thread(void *arg)
             nanosleep(&nap, NULL);
         }
         dmac_poll();
-        {
-            unsigned long long t0 = __builtin_ia32_rdtsc();
-            pc_video_present();
-            pc_tsc_present += __builtin_ia32_rdtsc() - t0;
-        }
-        REG(GS_CSR) = (REG(GS_CSR) ^ GS_CSR_FIELD) | GS_CSR_VSINT | GS_CSR_FINISH;
-        if (pc_vsync_cb)
-            pc_vsync_cb();
-        pthread_mutex_lock(&vs_lock);
-        pc_vsync_count++;
-        pthread_cond_broadcast(&vs_cond);
-        pthread_mutex_unlock(&vs_lock);
+        raise_vsync();
     }
     return NULL;
 }
@@ -222,6 +285,12 @@ int sceGsSyncV(int mode)
     unsigned int seen;
 
     (void)mode;
+    if (pc_det_on) {            /* lockstep: the device thread raises it once we wait */
+        seen = pc_vsync_count;
+        while (pc_vsync_count == seen)
+            pc_det_ee_wait(2);
+        return (int)(pc_vsync_count & 1);
+    }
     pthread_mutex_lock(&vs_lock);
     seen = pc_vsync_count;
     while (pc_vsync_count == seen)

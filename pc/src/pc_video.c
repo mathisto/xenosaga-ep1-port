@@ -11,6 +11,7 @@
  *   XENO_PC_SHOT_DIR=<dir>  write every XENO_PC_SHOT_EVERY-th frame (default
  *                           60) there as frame_NNNNN.ppm
  *   XENO_PC_SHOT_FROM/_TO   only dump frames in this range
+ *   XENO_PC_SHOT_RANGES=a-b,c-d,...  or only in these ranges
  *   XENO_PC_SCALE=<n>       initial window scale (default 2)
  *   XENO_PC_WIDESCREEN=1    Hor+ 16:9: the camera widens its field of view and
  *                           draws squeezed into the 4:3 frame buffer, the GS
@@ -44,6 +45,9 @@
 #include "pc_fbimg.h"
 #include "pc_gs.h"
 
+#define XXH_INLINE_ALL
+#include <xxhash.h>
+
 #define REG64(a) (*(volatile uint64_t *)(uintptr_t)(a))
 
 static SDL_Window *win;
@@ -54,6 +58,19 @@ static int headless;
 static const char *shot_dir;
 static int shot_every = 60;
 static unsigned int shot_from, shot_to = ~0u;    /* XENO_PC_SHOT_FROM / XENO_PC_SHOT_TO: frame range */
+static unsigned int shot_ranges[16][2], shot_n_ranges;    /* XENO_PC_SHOT_RANGES */
+
+static int shot_wanted(unsigned int f)
+{
+    unsigned int i;
+
+    if (f % shot_every || f < shot_from || f > shot_to)
+        return 0;
+    for (i = 0; i < shot_n_ranges; i++)
+        if (f >= shot_ranges[i][0] && f <= shot_ranges[i][1])
+            return 1;
+    return shot_n_ranges == 0;
+}
 static unsigned int frame_no;
 static uint32_t *pixels;
 static SDL_GameController *pad;
@@ -90,6 +107,21 @@ void pc_video_init(void)
         shot_from = (unsigned int)atoi(getenv("XENO_PC_SHOT_FROM"));
     if (getenv("XENO_PC_SHOT_TO"))
         shot_to = (unsigned int)atoi(getenv("XENO_PC_SHOT_TO"));
+    if (getenv("XENO_PC_SHOT_RANGES")) {
+        const char *r = getenv("XENO_PC_SHOT_RANGES");
+        unsigned int a, b;
+        int n;
+
+        while (shot_n_ranges < 16 && sscanf(r, "%u-%u%n", &a, &b, &n) == 2) {
+            shot_ranges[shot_n_ranges][0] = a;
+            shot_ranges[shot_n_ranges][1] = b;
+            shot_n_ranges++;
+            r += n;
+            if (*r != ',')
+                break;
+            r++;
+        }
+    }
     pixels = calloc(1024 * 1024, 4);
     if (headless) {
         if (gsgl_wanted()) {    /* the GPU GS still needs its (hidden) GL context */
@@ -183,6 +215,46 @@ static void write_ppm(int w, int h)
 
     snprintf(path, sizeof(path), "%s/frame_%05u.ppm", shot_dir, frame_no);
     write_ppm_to(path, w, h);
+}
+
+/* XENO_PC_SHOT_HASH=<file>: one line per vsync, "frame width height hash",
+ * the XXH3-64 of the RGB bytes a frame dump would hold (test tool: compares
+ * every displayed frame of two runs without storing them). */
+static void shot_hash(int w, int h)
+{
+    static FILE *f;
+    static int tried;
+    static unsigned char *rgb;
+    static size_t cap;
+    uint64_t hv = 0;
+    int i;
+
+    if (!tried) {
+        const char *p = getenv("XENO_PC_SHOT_HASH");
+
+        tried = 1;
+        if (p && *p && !(f = fopen(p, "w")))
+            pc_log("cannot write XENO_PC_SHOT_HASH=%s", p);
+    }
+    if (!f)
+        return;
+    if (w > 0 && h > 0) {
+        if ((size_t)w * h * 3 > cap) {
+            cap = (size_t)w * h * 3;
+            rgb = realloc(rgb, cap);
+        }
+        for (i = 0; i < w * h; i++) {
+            uint32_t c = pixels[i];
+
+            rgb[3 * i] = (unsigned char)c;
+            rgb[3 * i + 1] = (unsigned char)(c >> 8);
+            rgb[3 * i + 2] = (unsigned char)(c >> 16);
+        }
+        hv = XXH3_64bits(rgb, (size_t)w * h * 3);
+    }
+    fprintf(f, "%u %d %d %016llx\n", frame_no, w, h, (unsigned long long)hv);
+    if (frame_no % 300 == 0)
+        fflush(f);
 }
 
 /* ---- XENO_PC_CONTROL=<file>: drive a running game from outside ----
@@ -629,8 +701,16 @@ void pc_request_quit(void)
 void pc_video_present(void)
 {
     static int fs_done;
+    static int exit_frame = -1;
 
     if (quit_request) {
+        close_window_safely();
+        exit(0);
+    }
+    if (exit_frame < 0)         /* XENO_PC_EXIT_FRAME=<n>: test runs end after frame n */
+        exit_frame = getenv("XENO_PC_EXIT_FRAME") ? atoi(getenv("XENO_PC_EXIT_FRAME")) : 0;
+    if (exit_frame > 0 && frame_no >= (unsigned int)exit_frame) {
+        pc_log("frame %u: exiting (XENO_PC_EXIT_FRAME)", frame_no);
         close_window_safely();
         exit(0);
     }
@@ -793,6 +873,8 @@ void pc_video_present(void)
                 gs_capture_request(pmode, dispfb, display);
                 last_dispfb = dispfb;
                 last_display = display;
+                if (pc_det_on)  /* deterministic test mode: this vsync's own snapshot */
+                    gs_flush();
             }
             if (gs_capture_take(&snap, &sw, &sh)) {
                 memcpy(pixels, snap, (size_t)sw * sh * 4);
@@ -810,8 +892,9 @@ void pc_video_present(void)
                     SDL_UpdateTexture(tex, NULL, snap, sw * 4);
                 }
             }
-            if (shot_dir && snap_w && frame_no % shot_every == 0 && frame_no >= shot_from && frame_no <= shot_to)
+            if (shot_dir && snap_w && shot_wanted(frame_no))
                 write_ppm(snap_w, snap_h);
+            shot_hash(snap_w, snap_h);
             if (ctl_shot_pending && snap_w) {
                 write_ppm_to(ctl_shot, snap_w, snap_h);
                 ctl_shot_pending = 0;
@@ -845,8 +928,9 @@ void pc_video_present(void)
         if (h > 1024) h = 1024;
         gs_read_rect32(fbp, fbw, psm, dbx, dby, w, h, pixels);
     }
-    if (shot_dir && frame_no % shot_every == 0 && frame_no >= shot_from && frame_no <= shot_to)
+    if (shot_dir && shot_wanted(frame_no))
         write_ppm(w, h);
+    shot_hash(w, h);
     if (headless) {
         pc_buttons = autopad_buttons(frame_no);
         return;

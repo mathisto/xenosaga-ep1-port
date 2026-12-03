@@ -17,7 +17,7 @@ TICK = np.dtype([
     ("cnt_entries", "<u4"), ("cnt_culled", "<u4"), ("packet_base", "<u4"), ("assets_sent", "<u4"),
     ("asset_bytes", "<u4"), ("matrix_tables_sent", "<u4"), ("matrix_tables_reused", "<u4"),
     ("ee_ns_hooks", "<u8"), ("ee_ns_serialize", "<u8"), ("t_flush_begin_ns", "<u8"), ("t_flush_end_ns", "<u8"),
-    ("delta_base_seq", "<u8"), ("pad", "<u4", 2)])
+    ("delta_base_seq", "<u8"), ("flags", "<u4"), ("pad", "<u4")])     # flags: v2 (0 in v1)
 VIEW = np.dtype([("viewport", "<u4"), ("camera_addr", "<u4"), ("view_matrix", "<f4", (4, 4)),
                  ("camera_to_world", "<f4", (4, 4)), ("position", "<f4", 4), ("rotation", "<f4", 4),
                  ("screen_scale", "<f4", 4), ("screen_offset", "<f4", 4), ("near", "<f4"), ("far", "<f4"),

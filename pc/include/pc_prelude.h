@@ -35,6 +35,13 @@ void pc_scene_count(int what);
 void pc_scene_flush(int end, const void *packet);
 void pc_scene_raw(int chokepoint, const void *callsite, int qwords);
 #define PC_SCENE(call) do { if (pc_scene_on) call; } while (0)
+
+/* Deterministic test mode (pc/src/pc_det.c, XENO_PC_DETERMINISTIC=1). A
+ * graphics DMA the game starts is finished before the game goes on, so the
+ * device thread sees transfers in program order, not in the order its polling
+ * happens to find them. */
+extern int pc_det_on;
+#define PC_DET_DMA_WAIT(chcr) do { if (pc_det_on) while (*(chcr) & 0x100) ; } while (0)
 #define PC_SCENE_OWNER(p) (pc_scene_owner = (unsigned int)(p))
 
 #endif /* PC_PRELUDE_H */

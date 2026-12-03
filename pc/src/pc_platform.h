@@ -49,6 +49,20 @@ extern int pc_ovl_current;
 const char *pc_game_dir(void);
 const char *pc_iso_path(void);
 
+/* Deterministic test mode (XENO_PC_DETERMINISTIC=1, pc_det.c): lockstep on
+ * virtual time. pc_det_on is set before any other constructor runs. */
+extern int pc_det_on;
+enum {                                  /* counters in the state trace (XENO_PC_DET_TRACE) */
+    PC_DET_CD_READS, PC_DET_CD_SECTORS, PC_DET_IOP_CALLS, PC_DET_EE_CALLS,
+    PC_DET_IOP_REPLIES, PC_DET_VSYNCS, PC_DET_MOVIE_FRAMES, PC_DET_YIELD_WAITS
+};
+void pc_det_count_add(int which, uint32_t n);
+void pc_det_ee_wait(int why);           /* EE host thread: 1 idle, 2 sceGsSyncV */
+int pc_det_ee_state(void);              /* device thread: 0 = the EE is running */
+void pc_det_ee_release(void);
+uint64_t pc_det_field_sample(uint64_t field);
+void pc_det_iopmem(void *p, uint32_t size);     /* size 0 = freed */
+
 /* 128-bit game value passed by value (mode(TI) quadword on the EE). */
 typedef pc_v4u pc_quad;
 

@@ -14,6 +14,8 @@
  * offline analysis (-every n: keep every n-th snapshot only).
  * -slow <ms> sleeps after each tick to show what happens when a reader
  * falls behind. It ends when the writer process is gone or after -t.
+ * It writes its pid into the ring header (reader_pid) once attached, which a
+ * lockstep writer (XENO_PC_SCENE_LOCKSTEP=1) waits for, and clears it on exit.
  *
  * Linux: POSIX shm. Windows: OpenFileMappingA("Local\\<name>") instead of
  * shm_open/mmap; nothing else changes.
@@ -203,6 +205,12 @@ int main(int argc, char **argv)
     next_seq = hdr->write_seq;     /* start at the next tick */
     arena_pos = hdr->arena_head;
     hdr->reader_arena = arena_pos;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (hdr->version >= 2) {        /* attached: a lockstep writer may publish from here on */
+        __atomic_store_n(&hdr->reader_pid, (uint32_t)getpid(), __ATOMIC_RELEASE);
+        fprintf(stderr, "scene_reader: format v%u, writer flags %#x%s\n", hdr->version, hdr->writer_flags,
+                (hdr->writer_flags & SCN_WRITER_LOCKSTEP) ? " (lockstep)" : "");
+    }
     getrusage(RUSAGE_SELF, &ru0);
 
     while (!stop) {
@@ -353,6 +361,8 @@ int main(int argc, char **argv)
                 usleep(slow_ms * 1000);
         }
     }
+    if (hdr->version >= 2)
+        __atomic_store_n(&hdr->reader_pid, 0u, __ATOMIC_RELEASE);
     getrusage(RUSAGE_SELF, &ru1);
     {
         double cpu = (ru1.ru_utime.tv_sec - ru0.ru_utime.tv_sec) + (ru1.ru_utime.tv_usec - ru0.ru_utime.tv_usec) / 1e6 +
