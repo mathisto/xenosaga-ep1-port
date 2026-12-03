@@ -1322,7 +1322,7 @@ static int sevAllocPtAllocator(void)
 
     SEF_PT_ALLOCATOR->head = next_head;
 #ifdef XENO_PC
-    PC_SCENE(pc_scene_spawn(&_ptAlloc[SEF_PT_ALLOCATOR->freeSlots[head] * SEF_PT_ALLOC_RECORD_SIZE]));
+    PC_SCENE(pc_scene_spawn(&_ptAlloc[SEF_PT_ALLOCATOR->freeSlots[head] * SEF_PT_ALLOC_RECORD_SIZE], _ptAlloc));
 #endif
     return SEF_PT_ALLOCATOR->freeSlots[head];
 }

@@ -60,7 +60,9 @@
 
 enum {                          /* ScnRingHeader.writer_flags, ScnTickHeader.flags */
     SCN_WRITER_LOCKSTEP = 1,    /* the writer waits for the reader (see above) */
-    SCN_WRITER_DETERMINISTIC = 2/* the game runs in deterministic test mode */
+    SCN_WRITER_DETERMINISTIC = 2,   /* the game runs in deterministic test mode */
+    SCN_WRITER_STABLE_IDS = 4   /* v3: instance_id and draw_id are build-independent (see ScnInstance);
+                                   without it they hash host addresses and hold within one build only */
 };
 
 typedef struct ScnRingHeader {
@@ -199,8 +201,12 @@ enum {                          /* ScnInstance.owner_kind (v3) */
 };
 
 typedef struct ScnInstance {
-    uint64_t instance_id;       /* proposed stable id: hash(owner, entry call site, model key, kind,
-                                   owner_serial) + nth */
+    uint64_t instance_id;       /* stable id. With SCN_WRITER_STABLE_IDS: hash(owner key, owner_kind,
+                                   model key, kind, owner_serial) + nth, where the owner key is the
+                                   owner's EE RAM address, or its offset in the actor or effect pool:
+                                   the same in every build of the game. Without the flag (v1 to v3
+                                   writers before it): hash(owner, entry call site, model key, kind,
+                                   owner_serial) + nth, which hashes host addresses */
     uint64_t model_key;         /* content hash of the LEX model (SCN_ASSET_MODEL) */
     uint64_t texture_key;       /* content hash of the XTX set (SCN_ASSET_TEXTURE), 0 = none */
     uint32_t kind;              /* SCN_ENTRY_* */

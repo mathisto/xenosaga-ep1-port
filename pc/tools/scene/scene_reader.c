@@ -297,6 +297,11 @@ int main(int argc, char **argv)
     hdr = (ScnRingHeader *)base;
     fprintf(stderr, "scene_reader: ring %s: %u slots x %u bytes, arena %llu bytes, writer pid %u\n", name,
             hdr->slot_count, hdr->slot_size, (unsigned long long)hdr->arena_size, hdr->writer_pid);
+    if (hdr->version != SCN_VERSION) {     /* record sizes differ between versions (pc_scene_format.h) */
+        fprintf(stderr, "scene_reader: the writer speaks format v%u, this reader v%u: build both from one tree\n",
+                hdr->version, SCN_VERSION);
+        return 2;
+    }
     akeys = calloc(1 << AS_BITS, sizeof(uint64_t));
     for (i = 0; i < MT_MAPS; i++)
         mt_seq[i] = ~0ull;

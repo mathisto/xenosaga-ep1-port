@@ -246,6 +246,7 @@ void pc_scene_init(void)
         writer_flags |= SCN_WRITER_LOCKSTEP;
     if (pc_det_on)
         writer_flags |= SCN_WRITER_DETERMINISTIC;
+    writer_flags |= SCN_WRITER_STABLE_IDS;
     hdr->writer_flags = writer_flags;
     if (writer_flags & SCN_WRITER_LOCKSTEP)
         pc_log("scene capture: lockstep (XENO_PC_SCENE_LOCKSTEP=1): every snapshot waits for the reader");
@@ -439,8 +440,38 @@ static uint32_t *spawn_slot(uint32_t addr)
     return &spawn_serial[i];
 }
 
-void pc_scene_spawn(const void *item)
+/* Owners as build-independent keys (SCN_WRITER_STABLE_IDS). An owner in EE
+ * RAM (0x00100000..0x02000000, mapped at the same host address in every
+ * build) keeps its address: the game lays out its heap the same way. An
+ * owner in the executable's own data (the actor pool, the effect pool) is
+ * its pool tag plus its offset in the pool, since the pools themselves move
+ * between builds. Any other host pointer stays as it is and is logged once:
+ * a new owner tag site needs its pool added here. */
+extern unsigned char actor[];           /* act_1.h: Actor actor[64], 64 x 0xa70 bytes */
+#define ACTOR_POOL_BYTES (64u * 0xa70u)
+#define EFFECT_POOL_BYTES 0xA0810u      /* sef.c _ptAlloc */
+static uint32_t effect_pool;            /* _ptAlloc, from the first pc_scene_spawn */
+
+static uint64_t owner_key(uint32_t owner)
 {
+    uint32_t a = (uint32_t)(uintptr_t)actor;
+    static int warned;
+
+    if (owner < 0x02000000u)
+        return owner;
+    if (owner - a < ACTOR_POOL_BYTES)
+        return 0x100000000ull | (owner - a);
+    if (effect_pool && owner - effect_pool < EFFECT_POOL_BYTES)
+        return 0x200000000ull | (owner - effect_pool);
+    if (!warned++)
+        pc_log("scene capture: owner %#x is a host pointer outside the known pools: its instance ids hold "
+               "within this build only", owner);
+    return 0xF00000000ull | owner;
+}
+
+void pc_scene_spawn(const void *item, const void *pool)
+{
+    effect_pool = (uint32_t)(uintptr_t)pool;
     if (item)
         ++*spawn_slot((uint32_t)(uintptr_t)item);
 }
@@ -1082,11 +1113,13 @@ void pc_scene_flush(int end, const void *packet)
             if (j == n_fog && n_fog < MAX_FOGS)
                 fogs[n_fog++] = fg;
             in->fog = j;
-            /* proposed instance id: owner, entry call site, model content, kind; nth repeat */
-            idv[0] = e->owner;
-            idv[1] = e->callsite;
+            /* instance id (SCN_WRITER_STABLE_IDS): owner key and kind, model content, entry kind and
+             * the owner's spawn serial; nth repeat. The entry call site is a host return address, so
+             * it stays out: entries of one owner and model are told apart by their order (nth) */
+            idv[0] = owner_key(e->owner);
+            idv[1] = e->owner_kind;
             idv[2] = in->model_key;
-            idv[3] = e->kind | (uint64_t)e->owner_serial << 32;    /* serial 0: the v1 id */
+            idv[3] = e->kind | (uint64_t)e->owner_serial << 32;
             base_ids[k] = XXH64(idv, sizeof(idv), 0x1d);
             for (j = 0, n = 0; j < k; j++)
                 if (base_ids[j] == base_ids[k])

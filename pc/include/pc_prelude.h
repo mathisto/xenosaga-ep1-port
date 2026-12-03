@@ -35,7 +35,7 @@ extern unsigned int pc_scene_owner, pc_scene_owner_kind;
 #define PC_SCENE_OWNER_MAP 3
 #define PC_SCENE_OWNER_EFFECT 4
 #define PC_SCENE_OWNER_BATTLE_MAP 5
-void pc_scene_spawn(const void *item);
+void pc_scene_spawn(const void *item, const void *pool);
 void pc_scene_reflrot(float x, float y);
 void pc_scene_entry(int kind, int index, const void *layout, const void *model, const void *callsite);
 void pc_scene_view(int viewport, const void *camera);

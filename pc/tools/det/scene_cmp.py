@@ -9,6 +9,12 @@ other byte of every snapshot (views, instances, draws, matrix tables,
 lights, fog, misses, device records, raw-GS records, counters, delta bases)
 and every asset record must match. Prints the first differing ticks with the
 section and field that differ. Exit status 0 when the streams are identical.
+
+--cross-build compares captures of two different builds (Linux and Windows,
+or two commits): it also leaves out the fields that hold host addresses,
+which differ between builds by nature: views.camera_addr, raw.callsite,
+misses.callsite, and the instance's callsite and owner (the raw pointer;
+instance_id is build-independent when the writer sets SCN_WRITER_STABLE_IDS).
 """
 import argparse
 import os
@@ -20,6 +26,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 import scene_lib as sl  # noqa: E402
 
 TIMING = ('ee_ns_hooks', 'ee_ns_serialize', 't_flush_begin_ns', 't_flush_end_ns')
+HOST = {'views': ('camera_addr',), 'raw': ('callsite',), 'misses': ('callsite',),
+        'inst': ('callsite', 'owner')}
 SECTIONS = (('views', sl.VIEW), ('inst', sl.INST), ('draws', sl.DRAW), ('lights', sl.LIGHT), ('fogs', sl.FOG),
             ('misses', sl.MISS), ('device', sl.DEV), ('raw', sl.RAW), ('proreal', sl.PROREAL))
 
@@ -37,7 +45,7 @@ def header_diff(a, b):
     return out
 
 
-def section_diff(a, b):
+def section_diff(a, b, host=None):
     out = []
     for name, dt in SECTIONS:
         x, y = getattr(a, name), getattr(b, name)
@@ -46,9 +54,10 @@ def section_diff(a, b):
             continue
         if x.tobytes() == y.tobytes():
             continue
+        skip = (host or {}).get(name, ())
         for i in range(len(x)):
-            if x[i].tobytes() != y[i].tobytes():
-                fields = [f for f in dt.names if x[i][f].tobytes() != y[i][f].tobytes()]
+            fields = [f for f in dt.names if f not in skip and x[i][f].tobytes() != y[i][f].tobytes()]
+            if fields:
                 out.append(f'{name}[{i}]: ' + ', '.join(fields))
                 break
     if a.matrix.tobytes() != b.matrix.tobytes():
@@ -61,6 +70,7 @@ def main():
     ap.add_argument('a')
     ap.add_argument('b')
     ap.add_argument('--show', type=int, default=5)
+    ap.add_argument('--cross-build', action='store_true', help='also leave out fields holding host addresses')
     args = ap.parse_args()
     ta = sl.read_ticks(os.path.join(args.a, 'ticks.bin'))
     tb = sl.read_ticks(os.path.join(args.b, 'ticks.bin'))
@@ -68,7 +78,7 @@ def main():
     n = min(len(ta), len(tb))
     bad = 0
     for i in range(n):
-        d = header_diff(ta[i], tb[i]) + section_diff(ta[i], tb[i])
+        d = header_diff(ta[i], tb[i]) + section_diff(ta[i], tb[i], HOST if args.cross_build else None)
         if d:
             bad += 1
             if bad <= args.show:
@@ -83,7 +93,10 @@ def main():
         print(f'assets.bin: {len(aa)} vs {len(ab)} bytes, first difference at byte {k}')
     else:
         print(f'assets.bin: identical, {len(aa)} bytes')
-    ok = bad == 0 and same_assets and len(ta) == len(tb)
+    if not same_assets and args.cross_build and aa[:min(len(aa), len(ab))] == ab[:min(len(aa), len(ab))]:
+        print('assets.bin: the shorter is a prefix of the longer')
+        same_assets = True
+    ok = bad == 0 and same_assets and (len(ta) == len(tb) or args.cross_build)
     sys.exit(0 if ok else 1)
 
 
