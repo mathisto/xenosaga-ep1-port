@@ -29,7 +29,15 @@ __attribute__((constructor)) static void pc_core_init(void)
     pc_trace = t && *t && *t != '0';
     pc_vu0.vf[0][3] = 1.0f;
     pc_reent.stderr_file = stderr;
+#ifdef _WIN32
+    /* the Windows C runtime has no line buffering (_IOLBF is full buffering)
+     * and buffers stderr in a file or pipe: both unbuffered, so the log is
+     * whole when the game is ended from outside */
+    setvbuf(stdout, NULL, _IONBF, 0);
+    setvbuf(stderr, NULL, _IONBF, 0);
+#else
     setvbuf(stdout, NULL, _IOLBF, 0);   /* game printf lines in order with [pc] logs, even in a pipe */
+#endif
     pc_log("Xenosaga Episode I PC port (step 2 build): platform layer up, game main() next");
 }
 
@@ -117,6 +125,93 @@ int pcgame_vfprintf(void *stream, const char *format, va_list args)
 /* ---- diagnostics: SIGUSR1 (or XENO_PC_DUMP_AFTER=<seconds>) prints the
  * scheduler state and a raw backtrace of the running game thread; feed the
  * addresses to `addr2line -fe build-pc/xenosaga`. ---- */
+#ifdef _WIN32
+/* Windows: the crash report comes from an unhandled-exception filter (the
+ * PS2 float and misaligned-move fix-ups are a vectored handler, pc_fpu.c),
+ * XENO_PC_DUMP_AFTER from a watchdog thread; no SIGUSR1, no profiler. The
+ * exe has a fixed base, so `i686-w64-mingw32-addr2line -fe
+ * build-win/xenosaga-game.exe` reads the addresses. */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <unistd.h>
+
+void pc_kernel_dump(void);
+void pc_fpu_init(void);
+
+static LONG WINAPI pc_crash_filter(EXCEPTION_POINTERS *ep)
+{
+    void *frames[40];
+    int n, i;
+
+    fprintf(stderr, "\n[pc] *** crash: exception %#lx at address %p, instruction %p (host thread %lu) ***\n",
+            (unsigned long)ep->ExceptionRecord->ExceptionCode,
+            ep->ExceptionRecord->NumberParameters >= 2 ? (void *)ep->ExceptionRecord->ExceptionInformation[1] : NULL,
+            (void *)ep->ContextRecord->Eip, (unsigned long)GetCurrentThreadId());
+    frames[0] = (void *)ep->ContextRecord->Eip;
+    n = 1;
+    {   /* the game code keeps frame pointers: walk them from the faulting frame */
+        uintptr_t *fp = (uintptr_t *)ep->ContextRecord->Ebp;
+
+        while (n < 40 && fp && !IsBadReadPtr(fp, 8) && fp[1]) {
+            frames[n++] = (void *)fp[1];
+            if ((uintptr_t *)fp[0] <= fp)
+                break;
+            fp = (uintptr_t *)fp[0];
+        }
+    }
+    fputs("[pc] backtrace:", stderr);
+    for (i = 0; i < n; i++)
+        fprintf(stderr, " %p", frames[i]);
+    fputc('\n', stderr);
+    pc_kernel_dump();
+    fflush(stderr);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void *pc_dump_after(void *arg)
+{
+    sleep((unsigned)(uintptr_t)arg);
+    pc_kernel_dump();
+    fflush(stderr);
+    _exit(4);
+    return NULL;
+}
+
+__attribute__((constructor)) static void pc_diag_init(void)
+{
+    const char *after = getenv("XENO_PC_DUMP_AFTER");
+
+    SetUnhandledExceptionFilter(pc_crash_filter);
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);    /* no dialog box: report and exit */
+    if (after && atoi(after) > 0) {
+        pthread_t t;
+
+        if (pthread_create(&t, NULL, pc_dump_after, (void *)(uintptr_t)atoi(after)) == 0)
+            pthread_detach(t);
+    }
+    pc_fpu_init();      /* PS2 float rules on this (the game's) thread: pc_fpu.c */
+}
+
+/* ---- writable read-only data (see the Linux version below): every section
+ * of the exe that is not code ---- */
+__attribute__((constructor)) static void pc_rodata_init(void)
+{
+    unsigned char *base = (unsigned char *)GetModuleHandleA(NULL);
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
+    int i;
+
+    for (i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+        DWORD old, ch = sec[i].Characteristics;
+
+        if ((ch & IMAGE_SCN_MEM_EXECUTE) || (ch & IMAGE_SCN_MEM_WRITE) || !sec[i].Misc.VirtualSize ||
+            (ch & IMAGE_SCN_MEM_DISCARDABLE))
+            continue;
+        if (!VirtualProtect(base + sec[i].VirtualAddress, sec[i].Misc.VirtualSize, PAGE_READWRITE, &old))
+            pc_log("could not make %.8s writable", (const char *)sec[i].Name);
+    }
+}
+#else
 #include <execinfo.h>
 #include <signal.h>
 #include <unistd.h>
@@ -254,6 +349,7 @@ __attribute__((constructor)) static void pc_rodata_init(void)
 {
     dl_iterate_phdr(pc_rodata_unprotect, NULL);
 }
+#endif
 
 /* ---- overlay data reset ----
  * On the PS2 loading an overlay rewrites its .data and clears its .bss. The PC
@@ -301,6 +397,13 @@ void pc_ovl_reset(int overlay)
     }
 }
 
+#ifdef _WIN32
+__attribute__((constructor)) static void pc_prof_init(void)
+{
+    if (getenv("XENO_PC_PROFILE"))
+        pc_log("XENO_PC_PROFILE: the sampling profiler is Linux-only");
+}
+#else
 /* ---- sampling profiler: XENO_PC_PROFILE=<file> records the interrupted
  * instruction pointer and host thread id of whichever thread is running,
  * 1000 times per CPU second, and writes them at exit as (eip, tid) pairs
@@ -363,3 +466,4 @@ __attribute__((constructor)) static void pc_prof_init(void)
 }
 
 static void pc_prof_write_now(void) { pc_prof_write(); }
+#endif

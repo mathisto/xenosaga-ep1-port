@@ -333,10 +333,20 @@ static void pak_load(void)
     pak_tried = 1;
     if (getenv("XENO_PC_THEATRE_PAK"))
         cands[k++] = getenv("XENO_PC_THEATRE_PAK");
+#ifdef _WIN32
+    extern int pc_exe_path(char *out, size_t size);
+
+    n = pc_exe_path(exe, sizeof(exe) - 1);
+#else
     n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+#endif
     if (n > 0) {
         exe[n] = 0;
+#ifdef _WIN32
+        *strrchr(exe, '\\') = 0;
+#else
         *strrchr(exe, '/') = 0;
+#endif
         snprintf(path, sizeof(path), "%s/../share/xenosaga-pc/theatre.pak", exe);
         cands[k++] = strdup(path);
         snprintf(path, sizeof(path), "%s/theatre.pak", exe);

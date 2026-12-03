@@ -21,12 +21,16 @@
  *    thread runs the request and signals it.
  *  - IOP -> EE RPC: queued on the EE server (pc_iop.c); the IOP thread waits
  *    until the EE server function has run.
+ *  - Windows: the IOP threads are Fibers (pc_win32.c), the scheduler's
+ *    context the IOP host thread's own fiber.
  */
 #include <pthread.h>
 #include <stdarg.h>
 #include <time.h>
-#include <ucontext.h>
 #include <unistd.h>
+#ifndef _WIN32
+#include <ucontext.h>
+#endif
 
 #include "pc_platform.h"
 #include "pc_iop.h"
@@ -47,13 +51,21 @@ typedef struct {
     unsigned int seq;
     volatile int *wait_flag;
     void *stack;
+#ifdef _WIN32
+    void *fiber;
+#else
     ucontext_t ctx;
+#endif
 } IopThread;
 
 static IopThread it[IOP_MAX_THREAD];
 static struct { int used, count, max; } isem[IOP_MAX_SEMA];
 static int icur;                /* running IOP thread; 0 = scheduler / interrupt context */
+#ifdef _WIN32
+static void *isched;
+#else
 static ucontext_t isched;
+#endif
 static unsigned int iseq;
 
 uint64_t pc_iop_samples;        /* emulated time, 48 kHz samples since boot */
@@ -119,9 +131,16 @@ static void run_threads(void)
 {
     int n;
 
+#ifdef _WIN32
+    isched = pc_fiber_self();
+#endif
     while ((n = pick_ready()) != 0) {
         icur = n;
+#ifdef _WIN32
+        pc_fiber_switch(it[n].fiber);
+#else
         swapcontext(&isched, &it[n].ctx);
+#endif
         icur = 0;
     }
 }
@@ -133,7 +152,11 @@ static void block(void)
         pc_log("iop: blocking call from interrupt context ignored");
         return;
     }
+#ifdef _WIN32
+    pc_fiber_switch(isched);
+#else
     swapcontext(&it[icur].ctx, &isched);
+#endif
 }
 
 /* A just-readied thread outranks the running one: let it run (IOP preemption). */
@@ -150,6 +173,10 @@ static void trampoline(void)
     t->entry(t->arg);
     t->state = IT_DORMANT;
     block();
+#ifdef _WIN32
+    for (;;)                    /* a fiber must not return */
+        block();
+#endif
 }
 
 /* ---- IOP kernel: threads ---- */
@@ -183,11 +210,18 @@ int iop_StartThread(int id, void *arg)
     if (id <= 0 || id >= IOP_MAX_THREAD || it[id].state != IT_DORMANT)
         return -1;
     it[id].arg = arg;
+#ifdef _WIN32
+    if (it[id].fiber)
+        pc_fiber_delete(it[id].fiber);
+    if (!(it[id].fiber = pc_fiber_create(IOP_STACK, trampoline)))
+        return -1;
+#else
     getcontext(&it[id].ctx);
     it[id].ctx.uc_stack.ss_sp = it[id].stack;
     it[id].ctx.uc_stack.ss_size = IOP_STACK;
     it[id].ctx.uc_link = NULL;
     makecontext(&it[id].ctx, trampoline, 0);
+#endif
     make_ready(id);
     preempt_check(id);
     return 0;
@@ -303,13 +337,22 @@ void *iop_AllocSysMemory(int mode, unsigned int size, void *address)
     void *p = NULL;
 
     (void)mode; (void)address;
+#ifdef _WIN32
+    if (!(p = _aligned_malloc((size + 63) & ~63u, 64)))
+        return NULL;
+#else
     if (posix_memalign(&p, 64, (size + 63) & ~63u) != 0)
         return NULL;
+#endif
     memset(p, 0, size);
     return p;
 }
 
+#ifdef _WIN32
+int iop_FreeSysMemory(void *p) { _aligned_free(p); return 0; }
+#else
 int iop_FreeSysMemory(void *p) { free(p); return 0; }
+#endif
 int iop_QueryMaxFreeMemSize(void) { return 0x100000; }
 int iop_RegisterLibraryEntries(void *library) { (void)library; return 0; }
 

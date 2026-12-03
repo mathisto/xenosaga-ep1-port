@@ -20,12 +20,17 @@
  * When every game thread is blocked the scheduler idles: it waits for the next
  * interrupt-side event and retries; after PC_DEADLOCK_SECONDS with no thread
  * ready it prints every thread's state and exits.
+ *
+ * Windows: each thread is a Fiber (pc_win32.c) instead of a ucontext; the
+ * boot thread is the main host thread converted to one.
  */
 #include <pthread.h>
-#include <sys/mman.h>
 #include <time.h>
-#include <ucontext.h>
 #include <unistd.h>
+#ifndef _WIN32
+#include <sys/mman.h>
+#include <ucontext.h>
+#endif
 
 #include "pc_platform.h"
 
@@ -50,7 +55,11 @@ typedef struct {
     unsigned int wait_seq;      /* FIFO order among a semaphore's waiters */
     unsigned int ready_seq;     /* FIFO order among equal-priority ready threads */
     void *stack;
+#ifdef _WIN32
+    void *fiber;
+#else
     ucontext_t ctx;
+#endif
 } PcThread;
 
 typedef struct {
@@ -102,6 +111,9 @@ __attribute__((constructor)) static void pc_kernel_init(void)
 {
     pc_thr[1].state = TS_READY;
     pc_thr[1].priority = PC_MAIN_PRIORITY;
+#ifdef _WIN32
+    pc_thr[1].fiber = pc_fiber_self();
+#endif
 }
 
 static void make_ready(int id)
@@ -137,6 +149,7 @@ static void dump_threads(const char *why)
                pc_thr[i].wakeup_count, i == pc_cur ? "  <- current" : "");
         /* a suspended thread: the code addresses on its stack, innermost first
          * (a heuristic backtrace; pc code has no frame pointers). addr2line them. */
+#ifndef _WIN32
         if (i != pc_cur && pc_thr[i].state != TS_DORMANT && pc_thr[i].stack) {
             extern char __executable_start[], etext[];
             uintptr_t lo = (uintptr_t)pc_thr[i].stack, hi = lo + PC_THREAD_STACK;
@@ -154,6 +167,7 @@ static void dump_threads(const char *why)
             }
             pc_log("%s", line);
         }
+#endif
     }
 }
 
@@ -220,7 +234,11 @@ static void reschedule(void)
     pc_cur = next;
     if (pc_trace)
         pc_log("switch thread %d -> %d", prev, next);
+#ifdef _WIN32
+    pc_fiber_switch(pc_thr[next].fiber);
+#else
     swapcontext(&pc_thr[prev].ctx, &pc_thr[next].ctx);
+#endif
     /* back on prev: someone switched to us */
 }
 
@@ -245,7 +263,11 @@ static void thread_trampoline(void)
     t->state = TS_DORMANT;
     reschedule();
     for (;;)
+#ifdef _WIN32
+        sleep(1000);
+#else
         pause();
+#endif
 }
 
 /* ---- semaphores ---- */
@@ -360,8 +382,13 @@ int CreateThread(PcEeThread *param)
             t->state = TS_DORMANT;
             t->entry = (void (*)(void *))param->func;
             t->priority = param->initial_priority;
+#ifdef _WIN32
+            t->stack = NULL;        /* the fiber's, made by StartThread */
+            if (0) {
+#else
             t->stack = mmap(NULL, PC_THREAD_STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
             if (t->stack == MAP_FAILED) {
+#endif
                 t->state = TS_FREE;
                 return -1;
             }
@@ -382,11 +409,18 @@ int StartThread(int id, void *args)
         return -1;
     t = &pc_thr[id];
     t->arg = args;
+#ifdef _WIN32
+    if (t->fiber)
+        pc_fiber_delete(t->fiber);
+    if (!(t->fiber = pc_fiber_create(PC_THREAD_STACK, thread_trampoline)))
+        return -1;
+#else
     getcontext(&t->ctx);
     t->ctx.uc_stack.ss_sp = t->stack;
     t->ctx.uc_stack.ss_size = PC_THREAD_STACK;
     t->ctx.uc_link = NULL;
     makecontext(&t->ctx, thread_trampoline, 0);
+#endif
     make_ready(id);
     preempt_check();
     return id;
@@ -403,7 +437,13 @@ int DeleteThread(int id)
 {
     if (id <= 1 || id >= PC_MAX_THREAD || pc_thr[id].state != TS_DORMANT)
         return -1;
+#ifdef _WIN32
+    if (pc_thr[id].fiber)
+        pc_fiber_delete(pc_thr[id].fiber);
+    pc_thr[id].fiber = NULL;
+#else
     munmap(pc_thr[id].stack, PC_THREAD_STACK);
+#endif
     pc_thr[id].state = TS_FREE;
     return id;
 }

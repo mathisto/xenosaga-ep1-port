@@ -28,6 +28,11 @@
 #include <sys/stat.h>
 
 #include "pc_mods.h"
+#ifdef _WIN32
+#include "pc_win32.h"     /* pc_last_sep; mkdir without a mode */
+#else
+#define pc_last_sep(path) strrchr(path, '/')
+#endif
 
 void pc_log(const char *fmt, ...);
 const char *pc_mc_root(void);
@@ -172,7 +177,7 @@ static void sidecar_dir(char *out, size_t n)
     char root[1024], *slash;
 
     snprintf(root, sizeof(root), "%s", pc_mc_root());
-    slash = strrchr(root, '/');
+    slash = pc_last_sep(root);
     if (slash)
         *slash = 0;
     snprintf(out, n, "%s/event_theatre", root);

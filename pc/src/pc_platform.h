@@ -24,6 +24,14 @@ int pc_pthread_create(pthread_t *restrict t, const pthread_attr_t *restrict attr
                       void *(*fn)(void *), void *restrict arg);
 #define pthread_create pc_pthread_create
 
+#ifdef _WIN32
+#include "pc_win32.h"
+#else
+#define PC_DATA_HOME_ENV "XDG_DATA_HOME"
+/* a path's last folder separator (Windows: '\' too), or NULL */
+#define pc_last_sep(path) strrchr(path, '/')
+#endif
+
 #include "pc_ps2.h"
 
 extern int pc_trace;

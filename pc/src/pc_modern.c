@@ -47,14 +47,14 @@ static const char *base_dir(void)
     static char base[1024];
 
     if (!base[0]) {
-        const char *d = getenv("XENO_SAVE_DIR"), *x = getenv("XDG_DATA_HOME"), *h = getenv("HOME");
+        const char *d = getenv("XENO_SAVE_DIR"), *x = getenv(PC_DATA_HOME_ENV), *h = getenv("HOME");
         char *slash;
 
         if (d && *d) {
             snprintf(base, sizeof(base), "%s", d);
             while (strlen(base) > 1 && base[strlen(base) - 1] == '/')
                 base[strlen(base) - 1] = 0;
-            slash = strrchr(base, '/');
+            slash = pc_last_sep(base);
             if (slash && slash != base)
                 *slash = 0;
             else if (slash)
@@ -158,7 +158,7 @@ static void copy_icons(const char *dst)
 {
     const char *roots[2] = { pc_autosave_root(), NULL };
     char mc[1100];
-    const char *d = getenv("XENO_SAVE_DIR"), *x = getenv("XDG_DATA_HOME"), *h = getenv("HOME");
+    const char *d = getenv("XENO_SAVE_DIR"), *x = getenv(PC_DATA_HOME_ENV), *h = getenv("HOME");
 
     if (d && *d)
         snprintf(mc, sizeof(mc), "%s", d);

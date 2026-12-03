@@ -43,10 +43,12 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <pthread.h>
-#include <signal.h>
 #include <strings.h>
-#include <sys/wait.h>
 #include <unistd.h>
+#ifndef _WIN32
+#include <signal.h>
+#include <sys/wait.h>
+#endif
 
 #include "pc_platform.h"
 #include "pc_mods.h"
@@ -215,7 +217,7 @@ static void read_loop(Track *t)
     char *slash;
 
     snprintf(dirpath, sizeof(dirpath), "%s", t->path);
-    slash = strrchr(dirpath, '/');
+    slash = pc_last_sep(dirpath);
     if (slash)
         *slash = 0;
     else
@@ -259,6 +261,19 @@ static void *decoder(void *arg)
     char *argv[] = { "ffmpeg", "-nostdin", "-v", "error", "-i", t->path, "-f", "s16le", "-ac", "2",
                      "-ar", "48000", "-", NULL };
 
+#ifdef _WIN32
+    int fds[2] = { -1, -1 };
+
+    pid = -1;
+    if (pc_pipe(p) == 0) {
+        fds[1] = p[1];
+        if ((pid = pc_spawn(argv, fds, 2)) < 0) {
+            close(p[0]);
+            close(p[1]);
+        }
+    }
+    if (pid >= 0) {
+#else
     if (pipe(p) == 0 && (pid = fork()) >= 0) {
         if (pid == 0) {
             int nul = open("/dev/null", O_RDWR);
@@ -270,6 +285,7 @@ static void *decoder(void *arg)
             execvp(argv[0], argv);
             _exit(127);
         }
+#endif
         close(p[1]);
         for (;;) {
             /* chunks are whole frames, so a partial frame read stays in its chunk until completed */
@@ -288,8 +304,14 @@ static void *decoder(void *arg)
             __atomic_store_n(&t->frames, frames, __ATOMIC_RELEASE);
         }
         close(p[0]);
+#ifdef _WIN32
+        (void)status;
+        pc_kill(pid);
+        pc_wait(pid);
+#else
         kill(pid, SIGTERM);
         waitpid(pid, &status, 0);
+#endif
     }
     pthread_mutex_lock(&own_lock);
     gone = t->cancel;

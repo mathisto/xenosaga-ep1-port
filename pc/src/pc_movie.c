@@ -25,12 +25,14 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
-#include <signal.h>
 #include <strings.h>
-#include <sys/mman.h>
-#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#ifndef _WIN32
+#include <signal.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#endif
 
 #include "pc_platform.h"
 #include "pc_movie.h"
@@ -93,6 +95,20 @@ static int run_capture(char *const argv[], char *out, size_t size)
     size_t n = 0;
     pid_t pid;
 
+#ifdef _WIN32
+    int fds[2];
+
+    if (pc_pipe(p) < 0)
+        return -1;
+    fds[0] = -1;
+    fds[1] = p[1];
+    pid = pc_spawn(argv, fds, 2);
+    close(p[1]);
+    if (pid < 0) {
+        close(p[0]);
+        return -1;
+    }
+#else
     if (pipe(p) < 0)
         return -1;
     pid = fork();
@@ -112,6 +128,7 @@ static int run_capture(char *const argv[], char *out, size_t size)
         _exit(127);
     }
     close(p[1]);
+#endif
     for (;;) {
         ssize_t r = read(p[0], out + n, size - 1 - n);
 
@@ -123,8 +140,13 @@ static int run_capture(char *const argv[], char *out, size_t size)
     }
     out[n] = 0;
     close(p[0]);
+#ifdef _WIN32
+    (void)status;
+    return pc_wait(pid);
+#else
     waitpid(pid, &status, 0);
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+#endif
 }
 
 static double parse_ratio(const char *s)
@@ -495,7 +517,11 @@ void pc_movie_close(void)
     pthread_cond_broadcast(&mv.cond);
     pthread_mutex_unlock(&mv.lock);
     if (mv.pid > 0)
+#ifdef _WIN32
+        pc_kill(mv.pid);
+#else
         kill(mv.pid, SIGKILL);
+#endif
     pthread_join(mv.vthread, NULL);
     if (mv.has_audio)
         pthread_join(mv.athread, NULL);
@@ -505,7 +531,11 @@ void pc_movie_close(void)
     if (mv.afd >= 0) close(mv.afd);
     mv.vfd = mv.afd = -1;
     if (mv.pid > 0)
+#ifdef _WIN32
+        pc_wait(mv.pid);
+#else
         waitpid(mv.pid, NULL, 0);
+#endif
     mv.pid = 0;
     pthread_mutex_lock(&mv.lock);
     for (i = 0; i < MOVIE_SLOTS; i++) {
@@ -566,15 +596,28 @@ int pc_movie_open(const char *name, unsigned int lbn, int size)
         pc_log("movie: %s: ffprobe cannot read %s (is ffmpeg installed?); skipped", name, input);
         return -1;
     }
+#ifdef _WIN32
+    if (pc_pipe(vp) < 0 || (mv.has_audio && pc_pipe(ap) < 0))
+        return -1;
+#else
     if (pipe(vp) < 0 || (mv.has_audio && pipe(ap) < 0))
         return -1;
+#endif
     mv.pss_audio = !mv.has_audio && pss.fd >= 0;   /* PS2 sound ffmpeg cannot see */
     snprintf(vrate, sizeof(vrate), "%d", 48000);
+#ifdef _WIN32
+    {   /* the child's stdout is the picture pipe, its descriptor 3 the sound pipe */
+        int fds[4] = { -1, vp[1], -1, ap[1] };
+#else
     pid = fork();
     if (pid < 0)
         return -1;
     if (pid == 0) {
+#endif
         char *argv[40];
+#ifdef _WIN32
+        int n = 0;
+#else
         int n = 0, nul = open("/dev/null", O_RDWR);
 
         dup2(nul, 0);
@@ -584,6 +627,7 @@ int pc_movie_open(const char *name, unsigned int lbn, int size)
         for (i = 4; i < 256; i++)
             close(i);
         close(vp[0]);
+#endif
         argv[n++] = "ffmpeg";
         argv[n++] = "-nostdin";
         argv[n++] = "-v"; argv[n++] = "error";
@@ -600,9 +644,23 @@ int pc_movie_open(const char *name, unsigned int lbn, int size)
             argv[n++] = "pipe:3";
         }
         argv[n] = NULL;
+#ifdef _WIN32
+        pid = pc_spawn(argv, fds, mv.has_audio ? 4 : 2);
+    }
+    if (pid < 0) {
+        close(vp[0]);
+        close(vp[1]);
+        if (mv.has_audio) {
+            close(ap[0]);
+            close(ap[1]);
+        }
+        return -1;
+    }
+#else
         execvp("ffmpeg", argv);
         _exit(127);
     }
+#endif
     close(vp[1]);
     if (mv.has_audio)
         close(ap[1]);
@@ -885,6 +943,9 @@ typedef struct {
     pid_t pid;
     int fd;
     unsigned int used;
+#ifdef _WIN32
+    char tmp[300];          /* the movie bytes as a file for ffmpeg (no memfd) */
+#endif
 } IpumSlot;
 
 static IpumSlot ipum[IPUM_SLOTS];
@@ -905,9 +966,19 @@ static void ipum_stop(IpumSlot *s)
     if (s->fd >= 0)
         close(s->fd);
     if (s->pid > 0) {
+#ifdef _WIN32
+        pc_kill(s->pid);
+        pc_wait(s->pid);
+#else
         kill(s->pid, SIGKILL);
         waitpid(s->pid, NULL, 0);
+#endif
     }
+#ifdef _WIN32
+    if (s->tmp[0])
+        remove(s->tmp);
+    s->tmp[0] = 0;
+#endif
     s->fd = -1;
     s->pid = 0;
 }
@@ -921,6 +992,44 @@ static void ipum_free(IpumSlot *s)
 }
 
 /* Starts ffmpeg on the movie bytes (a memfd, so the demuxer can seek): raw RGBA frames on a pipe. */
+#ifdef _WIN32
+/* Windows has no memfd: the bytes go to a file in %TEMP%, removed by ipum_stop. */
+static int ipum_start(IpumSlot *s)
+{
+    static unsigned int seq;
+    const char *dir = getenv("TEMP");
+    char *argv[] = { "ffmpeg", "-nostdin", "-v", "error", "-f", "ipu", "-i", s->tmp,
+                     "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1", NULL };
+    int p[2], fds[2], ok;
+    pid_t pid;
+    FILE *f;
+
+    snprintf(s->tmp, sizeof(s->tmp), "%s\\xenosaga-ipum-%d-%u.ipu", dir && *dir ? dir : ".", (int)getpid(), seq++);
+    if (!(f = fopen(s->tmp, "wb"))) {
+        s->tmp[0] = 0;
+        return -1;
+    }
+    ok = fwrite(s->src, 1, (size_t)s->size, f) == (size_t)s->size;
+    if (fclose(f) != 0 || !ok || pc_pipe(p) < 0) {
+        remove(s->tmp);
+        s->tmp[0] = 0;
+        return -1;
+    }
+    fds[0] = -1;
+    fds[1] = p[1];
+    pid = pc_spawn(argv, fds, 2);
+    close(p[1]);
+    if (pid < 0) {
+        close(p[0]);
+        remove(s->tmp);
+        s->tmp[0] = 0;
+        return -1;
+    }
+    s->pid = pid;
+    s->fd = p[0];
+    return 0;
+}
+#else
 static int ipum_start(IpumSlot *s)
 {
     int p[2], mfd;
@@ -970,6 +1079,7 @@ static int ipum_start(IpumSlot *s)
     s->fd = p[0];
     return 0;
 }
+#endif
 
 /* Reads the next frame into dst; 0 at the end of the stream or on an error. */
 static int ipum_read(IpumSlot *s, uint8_t *dst)

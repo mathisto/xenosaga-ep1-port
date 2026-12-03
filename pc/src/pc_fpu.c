@@ -24,24 +24,57 @@
  *
  * XENO_PC_IEEE=1 turns this off. XENO_PC_FPE_LOG=1 logs each new place that
  * traps (instruction address; addr2line -e build-pc/xenosaga ADDR).
+ *
+ * Windows: the same, from a vectored exception handler: the SSE float
+ * exceptions, the single step and the misaligned-move #GP arrive as
+ * exceptions whose CONTEXT holds the registers (ExtendedRegisters is the
+ * FXSAVE image with MXCSR and the xmm registers).
  */
 #include <float.h>
 #include <math.h>
 #include <pthread.h>
-#include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <signal.h>
 #include <sys/syscall.h>
 #include <ucontext.h>
 #include <unistd.h>
+#endif
 
 #include "pc_platform.h"
 
 #undef pthread_create
 
+#ifdef _WIN32
+/* CONTEXT.ExtendedRegisters: the FXSAVE image */
+struct pc_fx32 {
+    uint16_t cw, sw;
+    uint8_t tag, reserved1;
+    uint16_t fop;
+    uint32_t ipoff, cssel, dataoff, datasel;
+    uint32_t mxcsr, mxcsr_mask;
+    uint8_t st[8][16];
+    uint32_t xmm[8][4];
+};
+_Static_assert(offsetof(struct pc_fx32, mxcsr) == 24, "fxsave layout");
+_Static_assert(offsetof(struct pc_fx32, xmm) == 160, "fxsave layout");
+
+/* the registers the decoder reads and writes, copied out of the CONTEXT */
+typedef int greg_t;
+enum { REG_EAX, REG_ECX, REG_EDX, REG_EBX, REG_ESP, REG_EBP, REG_ESI, REG_EDI, REG_EIP, REG_EFL, PC_NGREG };
+typedef struct {
+    struct {
+        greg_t gregs[PC_NGREG];
+    } uc_mcontext;
+} ucontext_t;
+#else
 /* The i386 signal frame's FPU state (asm/sigcontext.h struct _fpstate_32,
  * which cannot be included next to glibc's signal.h). */
 struct pc_fx32 {
@@ -55,6 +88,7 @@ struct pc_fx32 {
 };
 _Static_assert(offsetof(struct pc_fx32, mxcsr) == 136, "fpstate layout");
 _Static_assert(offsetof(struct pc_fx32, xmm) == 272, "fpstate layout");
+#endif
 
 #define MX_FLAGS 0x3fu
 #define MX_DAZ (1u << 6)
@@ -75,8 +109,12 @@ _Static_assert(offsetof(struct pc_fx32, xmm) == 272, "fpstate layout");
 extern char __executable_start[], etext[];
 
 static int fpu_on, fpu_log;
+#ifdef _WIN32
+static DWORD game_tid;
+#else
 static pid_t game_tid;
 static struct sigaction old_fpe, old_trap;
+#endif
 static __thread int step_pending;
 static volatile unsigned long fpu_traps, fpu_steps;
 
@@ -384,6 +422,7 @@ static void log_site(uint32_t eip, const char *what)
     fprintf(stderr, "[pc] fpu: %s at %#x (trap %lu)\n", what, eip, fpu_traps);
 }
 
+#ifndef _WIN32
 static void chain(struct sigaction *old, int sig, siginfo_t *si, void *ucv)
 {
     if (old->sa_flags & SA_SIGINFO) {
@@ -447,6 +486,8 @@ static void trap_handler(int sig, siginfo_t *si, void *ucv)
     chain(&old_trap, sig, si, ucv);
 }
 
+#endif
+
 /* ---- misaligned 16-byte moves ----
  * With SSE the compiler moves 16-byte types (the PS2's quadwords) with
  * movaps/movdqa, which fault unless the address is 16-aligned. On the PS2
@@ -454,8 +495,10 @@ static void trap_handler(int sig, siginfo_t *si, void *ucv)
  * buffers are carved out with PC struct sizes that differ, so the address
  * can be off (a crash on the battle results screen). The fault (#GP, no
  * address) is decoded here and the move done unaligned. */
-static struct sigaction old_segv;
 static volatile unsigned long fpu_unaligned;
+
+#ifndef _WIN32
+static struct sigaction old_segv;
 
 static void segv_handler(int sig, siginfo_t *si, void *ucv)
 {
@@ -487,6 +530,91 @@ static void segv_handler(int sig, siginfo_t *si, void *ucv)
     }
     chain(&old_segv, sig, si, ucv);
 }
+#endif
+
+#ifdef _WIN32
+/* The handlers above as one vectored exception handler. */
+static LONG CALLBACK fpu_veh(EXCEPTION_POINTERS *ep)
+{
+    EXCEPTION_RECORD *er = ep->ExceptionRecord;
+    CONTEXT *c = ep->ContextRecord;
+    struct pc_fx32 *fx = (struct pc_fx32 *)c->ExtendedRegisters;
+    ucontext_t uc;
+    greg_t *g = uc.uc_mcontext.gregs;
+    uint32_t eip = (uint32_t)c->Eip;
+    LONG done = EXCEPTION_CONTINUE_EXECUTION;
+    Insn d;
+
+    if ((c->ContextFlags & CONTEXT_EXTENDED_REGISTERS) != CONTEXT_EXTENDED_REGISTERS)
+        return EXCEPTION_CONTINUE_SEARCH;
+    g[REG_EAX] = (greg_t)c->Eax; g[REG_ECX] = (greg_t)c->Ecx; g[REG_EDX] = (greg_t)c->Edx; g[REG_EBX] = (greg_t)c->Ebx;
+    g[REG_ESP] = (greg_t)c->Esp; g[REG_EBP] = (greg_t)c->Ebp; g[REG_ESI] = (greg_t)c->Esi; g[REG_EDI] = (greg_t)c->Edi;
+    g[REG_EIP] = (greg_t)c->Eip; g[REG_EFL] = (greg_t)c->EFlags;
+    switch (er->ExceptionCode) {
+    case STATUS_FLOAT_DENORMAL_OPERAND: case STATUS_FLOAT_DIVIDE_BY_ZERO: case STATUS_FLOAT_INEXACT_RESULT:
+    case STATUS_FLOAT_INVALID_OPERATION: case STATUS_FLOAT_OVERFLOW: case STATUS_FLOAT_STACK_CHECK:
+    case STATUS_FLOAT_UNDERFLOW: case STATUS_FLOAT_MULTIPLE_FAULTS: case STATUS_FLOAT_MULTIPLE_TRAPS:
+        if (!fpu_on || !(fx->mxcsr & MX_FLAGS & ~(fx->mxcsr >> 7)))
+            return EXCEPTION_CONTINUE_SEARCH;           /* not an SSE float trap */
+        fpu_traps++;
+        if (GetCurrentThreadId() != game_tid) {
+            fx->mxcsr = (fx->mxcsr | MX_TRAPS) & ~MX_FLAGS;  /* not the game: IEEE from now on */
+            log_site(eip, "other thread masked");
+            break;
+        }
+        if (eip >= (uint32_t)(uintptr_t)__executable_start && eip < (uint32_t)(uintptr_t)etext &&
+            decode((const uint8_t *)(uintptr_t)eip, g, &d) && emulate(&uc, fx, &d)) {
+            fx->mxcsr &= ~MX_FLAGS;
+            g[REG_EIP] = (greg_t)(eip + d.len);
+            log_site(eip, "PS2 result");
+            break;
+        }
+        /* a library or unhandled instruction: run it once with IEEE rules */
+        fpu_steps++;
+        fx->mxcsr = (fx->mxcsr | MX_TRAPS) & ~MX_FLAGS;
+        g[REG_EFL] |= EFL_TF;
+        step_pending = 1;
+        log_site(eip, "IEEE single step");
+        break;
+    case EXCEPTION_SINGLE_STEP:
+        if (!step_pending)
+            return EXCEPTION_CONTINUE_SEARCH;
+        step_pending = 0;
+        g[REG_EFL] &= ~EFL_TF;
+        fx->mxcsr = (fx->mxcsr & ~MX_TRAPS & ~MX_FLAGS);
+        break;
+    case EXCEPTION_ACCESS_VIOLATION: {
+        int load = -1;
+
+        /* a #GP (no address: -1), not a page fault */
+        if (er->NumberParameters < 2 || er->ExceptionInformation[1] != (ULONG_PTR)-1 ||
+            eip < (uint32_t)(uintptr_t)__executable_start || eip >= (uint32_t)(uintptr_t)etext ||
+            !decode((const uint8_t *)(uintptr_t)eip, g, &d) || !d.mem || !(d.addr & 15) || d.addr < 0x1000)
+            return EXCEPTION_CONTINUE_SEARCH;
+        if ((d.pfx == 0 || d.pfx == 0x66) && (d.op == 0x28 || d.op == 0x29))
+            load = d.op == 0x28;                    /* movaps / movapd */
+        else if (d.pfx == 0x66 && (d.op == 0x6f || d.op == 0x7f))
+            load = d.op == 0x6f;                    /* movdqa */
+        if (load < 0)
+            return EXCEPTION_CONTINUE_SEARCH;
+        if (load)
+            memcpy(fx->xmm[d.reg], (const void *)(uintptr_t)d.addr, 16);
+        else
+            memcpy((void *)(uintptr_t)d.addr, fx->xmm[d.reg], 16);
+        g[REG_EIP] = (greg_t)(eip + d.len);
+        fpu_unaligned++;
+        log_site(eip, "unaligned 16-byte move");
+        break;
+    }
+    default:
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    c->Eax = (DWORD)g[REG_EAX]; c->Ecx = (DWORD)g[REG_ECX]; c->Edx = (DWORD)g[REG_EDX]; c->Ebx = (DWORD)g[REG_EBX];
+    c->Esi = (DWORD)g[REG_ESI]; c->Edi = (DWORD)g[REG_EDI];
+    c->Eip = (DWORD)g[REG_EIP]; c->EFlags = (DWORD)g[REG_EFL];
+    return done;
+}
+#endif
 
 /* Threads the port creates (GS workers, device, IOP, movie readers) start
  * with IEEE floats: they are created with the exceptions masked. */
@@ -506,12 +634,23 @@ int pc_pthread_create(pthread_t *restrict t, const pthread_attr_t *restrict attr
 void pc_fpu_init(void)
 {
     const char *e = getenv("XENO_PC_IEEE");
+#ifndef _WIN32
     struct sigaction sa;
+#endif
 
     int ieee = e && *e && *e != '0';
 
     e = getenv("XENO_PC_FPE_LOG");
     fpu_log = e && *e && *e != '0';
+#ifdef _WIN32
+    game_tid = GetCurrentThreadId();
+    AddVectoredExceptionHandler(1, fpu_veh);    /* the misaligned moves need it with IEEE floats too */
+    if (ieee)
+        return;
+    mx_set(MX_GAME);
+    fpu_on = 1;
+    return;
+#else
     game_tid = (pid_t)syscall(SYS_gettid);
     memset(&sa, 0, sizeof(sa));
     sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
@@ -525,6 +664,7 @@ void pc_fpu_init(void)
     sigaction(SIGTRAP, &sa, &old_trap);
     mx_set(MX_GAME);
     fpu_on = 1;
+#endif
 }
 
 unsigned long pc_fpu_trap_count(void) { return fpu_traps; }

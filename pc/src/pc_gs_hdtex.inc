@@ -185,7 +185,11 @@ static void hd_scan(const char *dir, int depth)
         if (e->d_name[0] == '.')
             continue;
         snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
+#ifdef _WIN32
+        if (!stat(path, &sb) && S_ISDIR(sb.st_mode)) { /* MinGW's dirent has no d_type */
+#else
         if (e->d_type == DT_DIR || (e->d_type == DT_UNKNOWN && !stat(path, &sb) && S_ISDIR(sb.st_mode))) {
+#endif
             if (depth < 8)
                 hd_scan(path, depth + 1);
             continue;

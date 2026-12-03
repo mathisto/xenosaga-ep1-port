@@ -49,7 +49,7 @@ extern const char *pc_mc_root(void);           /* pc_input_mc.c */
 static void settings_path(char *out, size_t n)
 {
     const char *root = pc_mc_root();
-    const char *slash = strrchr(root, '/');
+    const char *slash = pc_last_sep(root);
 
     if (slash)
         snprintf(out, n, "%.*s/controller.txt", (int)(slash - root), root);
@@ -195,7 +195,7 @@ static void controls_path(char *out, size_t n)
         return;
     }
     root = pc_mc_root();
-    slash = strrchr(root, '/');
+    slash = pc_last_sep(root);
     if (slash)
         snprintf(out, n, "%.*s/controls.txt", (int)(slash - root), root);
     else

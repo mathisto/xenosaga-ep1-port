@@ -231,6 +231,8 @@ static void control_poll(void)
     }
     clearerr(f);
     while ((c = fgetc(f)) != EOF) {
+        if (c == '\r')     /* a file written on Windows ends its lines with CR LF */
+            continue;
         if (c != '\n') {
             if (len < sizeof(line) - 1)
                 line[len++] = (char)c;
@@ -239,7 +241,7 @@ static void control_poll(void)
         line[len] = 0;
         len = 0;
         if (strncmp(line, "shot ", 5) == 0) {
-            const char *slash = strrchr(path, '/');
+            const char *slash = pc_last_sep(path);
             int dl = slash ? (int)(slash - path) : 1;
 
             snprintf(ctl_shot, sizeof(ctl_shot), "%.*s/%s.ppm", dl, slash ? path : ".", line + 5);
@@ -247,7 +249,7 @@ static void control_poll(void)
         } else if (strncmp(line, "record ", 7) == 0) {
             /* record NAME [frames]: GIF stream for gsreplay, next to the file */
             extern void gs_record_start(const char *path, unsigned int frames);
-            const char *slash = strrchr(path, '/');
+            const char *slash = pc_last_sep(path);
             int dl = slash ? (int)(slash - path) : 1;
             char name[256], out[1024];
             unsigned int frames = 0;

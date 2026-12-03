@@ -25,8 +25,10 @@
 #include <pthread.h>
 #include <sched.h>
 #include <unistd.h>
+#ifndef _WIN32
 #include <linux/futex.h>
 #include <sys/syscall.h>
+#endif
 
 #include "pc_platform.h"
 #include "pc_gs.h"
@@ -1155,6 +1157,10 @@ static struct { volatile unsigned int v; char pad[60]; } ring_r_pad[32] __attrib
 static int nworkers;
 static volatile int sleepers;
 
+#ifdef _WIN32
+#define futex_wait pc_futex_wait
+#define futex_wake_all pc_futex_wake_all
+#else
 static void futex_wait(volatile unsigned int *addr, unsigned int val)
 {
     syscall(SYS_futex, addr, FUTEX_WAIT_PRIVATE, val, NULL, NULL, 0);
@@ -1164,6 +1170,7 @@ static void futex_wake_all(volatile unsigned int *addr)
 {
     syscall(SYS_futex, addr, FUTEX_WAKE_PRIVATE, 0x7fffffff, NULL, NULL, 0);
 }
+#endif
 /* transfer data waiting for the workers (a ring; wraps only after a drain) */
 #define ARENA_SIZE (64u << 20)
 static uint8_t *arena;
@@ -3193,11 +3200,15 @@ __attribute__((constructor)) static void gs_init(void)
              * device thread (VU1), the GIF thread, the EE, IOP and audio
              * need the rest; on 8 threads 4 workers beat 6 in the KOS-MOS
              * scene (24 vs 22 game fps) */
+#ifdef _WIN32
+            n = pc_cpu_count();
+#else
             cpu_set_t set;
 
             n = sysconf(_SC_NPROCESSORS_ONLN);
             if (sched_getaffinity(0, sizeof(set), &set) == 0)
                 n = CPU_COUNT(&set);
+#endif
             n /= 2;
         }
         int i;

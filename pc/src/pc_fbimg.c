@@ -124,9 +124,51 @@ int pc_fbimg_any(void)
 static long run_pipe(char *const argv[], const void *in, size_t inlen, void *out, size_t outlen)
 {
 #ifdef _WIN32
-    /* (the Windows build has pc_spawn, pc_win32.c: not wired up here yet) */
-    (void)argv; (void)in; (void)inlen; (void)out; (void)outlen;
-    return -1;
+    int pin[2] = { -1, -1 }, pout[2], fds[2];
+    size_t n = 0;
+    pid_t pid;
+
+    if (pc_pipe(pout) < 0)
+        return -1;
+    if (in && pc_pipe(pin) < 0) {
+        close(pout[0]);
+        close(pout[1]);
+        return -1;
+    }
+    fds[0] = in ? pin[0] : -1;
+    fds[1] = pout[1];
+    pid = pc_spawn(argv, fds, 2);
+    close(pout[1]);
+    if (in)
+        close(pin[0]);
+    if (pid < 0) {
+        close(pout[0]);
+        if (in)
+            close(pin[1]);
+        return -1;
+    }
+    if (in) {
+        const uint8_t *p = in;
+        size_t off = 0;
+
+        while (off < inlen) {
+            int w = write(pin[1], p + off, inlen - off > (1u << 20) ? 1u << 20 : (unsigned)(inlen - off));
+
+            if (w <= 0)
+                break;
+            off += (size_t)w;
+        }
+        close(pin[1]);
+    }
+    while (out && n < outlen) {
+        int r = read(pout[0], (uint8_t *)out + n, outlen - n > (1u << 20) ? 1u << 20 : (unsigned)(outlen - n));
+
+        if (r <= 0)
+            break;
+        n += (size_t)r;
+    }
+    close(pout[0]);
+    return pc_wait(pid) == 0 ? (long)n : -1;
 #else
     int pin[2] = { -1, -1 }, pout[2], status;
     size_t n = 0;

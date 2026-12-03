@@ -46,14 +46,17 @@ int scePadRead(int port, int slot, unsigned char *packet)
 /*
  * Memory card (libmc): slot 1 (port 0) holds a formatted 8 MB card backed by a
  * host directory, XENO_SAVE_DIR (default $XDG_DATA_HOME or ~/.local/share,
- * then xenosaga-pc/memcard0); slot 2 is empty. Every call finishes at once and
- * leaves its result for sceMcSync, as libmc's asynchronous calls do.
+ * %LOCALAPPDATA% on Windows, then xenosaga-pc/memcard0); slot 2 is empty.
+ * Every call finishes at once and leaves its result for sceMcSync, as libmc's
+ * asynchronous calls do.
  */
 #include <dirent.h>
 #include <string.h>
 #include <errno.h>
 #include <fcntl.h>
+#ifndef _WIN32
 #include <fnmatch.h>
+#endif
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -75,7 +78,7 @@ static const char *mc_root(void)
     static char root[1024];
 
     if (!root[0]) {
-        const char *d = getenv("XENO_SAVE_DIR"), *x = getenv("XDG_DATA_HOME"), *h = getenv("HOME");
+        const char *d = getenv("XENO_SAVE_DIR"), *x = getenv(PC_DATA_HOME_ENV), *h = getenv("HOME");
         char tmp[1024];
 
         if (d && *d)

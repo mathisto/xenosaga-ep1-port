@@ -22,6 +22,9 @@
 #include <SDL2/SDL.h>
 #define GL_GLEXT_PROTOTYPES 0
 #include <GL/glcorearb.h>
+#ifdef _WIN32
+#undef DrawState /* glcorearb.h brings in <windows.h>: winuser.h's DrawStateA */
+#endif
 
 int gs_gl, gs_sw_off;
 
@@ -465,8 +468,10 @@ static int gsgl_context_try(void)
         return 1;
     /* X11 first: without the 32-bit egl-wayland library of NVIDIA's driver a
      * Wayland window gets Mesa's software rasterizer (llvmpipe) */
+#ifndef _WIN32
     if (!getenv("SDL_VIDEODRIVER") || !*getenv("SDL_VIDEODRIVER"))
         SDL_SetHint(SDL_HINT_VIDEODRIVER, "x11,wayland");
+#endif
     if (!SDL_WasInit(SDL_INIT_VIDEO) && SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) {
         pc_log("gsgl: SDL video: %s", SDL_GetError());
         return 0;
