@@ -14,6 +14,18 @@
  * doing (no disc to choose, nothing to convert). Without "--" the game is
  * "xenosaga" (Windows: xenosaga-game.exe) next to the launcher.
  *
+ * HD window (Windows, only when xrender.exe sits next to the launcher): the
+ * "HD window" option (--hd / --no-hd set it from the command line, and it is
+ * remembered) starts the HD renderer
+ * (xrender live --window) beside the game and points the game's scene link
+ * (XENO_PC_SCENE_CAPTURE) at it. The game's own window is unchanged.
+ *
+ * Shared conversions: launcher.ini's shared_mods=<another install's mods
+ * folder> (relative to the launcher's folder, or absolute) is used read-only
+ * when its Original folder already holds every converted movie and track:
+ * the game then gets XENO_PC_ORIGINAL_DIR and nothing is converted here. When
+ * any file is missing there, this install converts its own as usual.
+ *
  * Environment (all optional): XENO_PC_MODS_DIR (mods folder), XENO_PC_DATA_DIR
  * (saves, extracted files, logs), XENO_LAUNCHER_CONFIG_DIR (settings),
  * XENO_FFMPEG (the ffmpeg command), XENO_LAUNCHER_NOTE (a line shown under the
@@ -21,6 +33,9 @@
  */
 #include <SDL.h>
 #include <ctype.h>
+#ifdef _WIN32
+#include <process.h>
+#endif
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,8 +49,8 @@
 /* ---- settings ---- */
 
 typedef struct Settings {
-    int gl, fullscreen, widescreen, scale;
-    char disc[LP_PATH];
+    int gl, fullscreen, widescreen, scale, hd;
+    char disc[LP_PATH], shared_mods[LP_PATH];
 } Settings;
 
 static Settings set;
@@ -51,7 +66,9 @@ static void load_settings(void)
     set.fullscreen = 1;
     set.widescreen = 1;
     set.scale = 0;              /* chosen from the display below */
+    set.hd = 0;
     set.disc[0] = 0;
+    set.shared_mods[0] = 0;
     if (!f)
         return;
     while (fgets(line, sizeof(line), f)) {
@@ -75,6 +92,10 @@ static void load_settings(void)
             set.scale = atoi(v);
         else if (!strcmp(line, "disc"))
             snprintf(set.disc, sizeof(set.disc), "%s", v);
+        else if (!strcmp(line, "hd"))
+            set.hd = atoi(v) != 0;
+        else if (!strcmp(line, "shared_mods"))
+            snprintf(set.shared_mods, sizeof(set.shared_mods), "%s", v);
     }
     fclose(f);
 }
@@ -134,6 +155,9 @@ static void save_settings(void)
         return;
     fprintf(f, "renderer=%s\nfullscreen=%d\nwidescreen=%d\nscale=%d\ndisc=%s\n", set.gl ? "gl" : "software",
             set.fullscreen, set.widescreen, set.scale, set.disc);
+    fprintf(f, "hd=%d\n", set.hd);
+    if (set.shared_mods[0])
+        fprintf(f, "shared_mods=%s\n", set.shared_mods);
     fclose(f);
     lp_replace(tmp, conf_file);
 }
@@ -956,6 +980,41 @@ static int read_source(const char *dir, char *out, size_t size)
     return 1;
 }
 
+/* ---- shared conversions (shared_mods=) ---- */
+
+static char shared_orig[LP_PATH];   /* <shared_mods>/Original when complete, else empty */
+
+/* Resolves shared_mods against the launcher's folder and checks, without
+ * writing anything there, that <it>/Original has every file the conversion
+ * would make. Sets shared_orig; returns 1 when it can be used. */
+static int shared_check(const DiscFile *files, int n)
+{
+    char root[LP_PATH], p[LP_PATH + 128];
+    const char *s = set.shared_mods;
+
+    shared_orig[0] = 0;
+    if (!s[0] || n <= 0)
+        return 0;
+#ifdef _WIN32
+    if (!(s[0] && s[1] == ':') && s[0] != '\\' && s[0] != '/')
+#else
+    if (s[0] != '/')
+#endif
+        snprintf(root, sizeof(root), "%s%c%s", exe_dir, LP_SEP, s);
+    else
+        snprintf(root, sizeof(root), "%s", s);
+    for (int i = 0; i < n; i++) {
+        int movie = files[i].kind == MEDIA_MOVIE || files[i].kind == MEDIA_MOVIE_IPU;
+
+        snprintf(p, sizeof(p), "%s%cOriginal%c%s%c%s.%s", root, LP_SEP, LP_SEP, movie ? "movies" : "music", LP_SEP,
+                 files[i].name, movie ? "mp4" : "ogg");
+        if (!lp_isfile(p))
+            return 0;
+    }
+    snprintf(shared_orig, sizeof(shared_orig), "%s%cOriginal", root, LP_SEP);
+    return 1;
+}
+
 /* Copies the loose files when needed and plans the conversion. Returns 0 on success. */
 static int prepare(char *err, size_t errsize)
 {
@@ -992,6 +1051,10 @@ static int prepare(char *err, size_t errsize)
     if (n <= 0) {
         snprintf(err, errsize, "No movies or music found on the disc image.");
         return -1;
+    }
+    if (shared_check(files, n)) {      /* another install's conversions, read-only */
+        free(files);
+        return 0;
     }
     conv = conv_plan(set.disc, files, n, mods_dir, ffmpeg_cmd, log_path);
     free(files);
@@ -1057,7 +1120,20 @@ static void mods_readme(void)
 
 /* ---- options ---- */
 
-enum { R_RENDERER, R_DISPLAY, R_WIDE, R_SCALE, R_PAD, R_DISC, R_LAUNCH, R_QUIT, R_COUNT };
+enum { R_RENDERER, R_DISPLAY, R_WIDE, R_SCALE, R_PAD, R_HD, R_DISC, R_LAUNCH, R_QUIT, R_COUNT };
+
+/* The HD renderer ships next to the launcher in the HD package only. */
+static int hd_available(void)
+{
+#ifdef _WIN32
+    char p[LP_PATH + 16];
+
+    snprintf(p, sizeof(p), "%s\\xrender.exe", exe_dir);
+    return lp_isfile(p);
+#else
+    return 0;
+#endif
+}
 
 static const char *scale_tag(int k)
 {
@@ -1134,6 +1210,11 @@ static const char *row_help(int r)
     case R_PAD:
         return "The button icons shown in the game, and A to confirm / B to cancel on Xbox and Switch "
                "controllers. Also in the game's Mod Options.";
+    case R_HD:
+        return set.hd ? "Experimental. A second window draws the game's 3D scenes in HD at your display's "
+                        "refresh rate. Menus, text and effects stay in the game window, which keeps the "
+                        "controls. See HD-MODE.txt."
+                      : "Experimental: a second window that draws the game's 3D scenes in HD. See HD-MODE.txt.";
     case R_DISC:
         return set.disc;
     case R_LAUNCH:
@@ -1180,6 +1261,8 @@ static int options(void)
 {
     int sel = R_LAUNCH, act;
     const char *note = getenv("XENO_LAUNCHER_NOTE");
+    int hd_row = hd_available();
+    float step = hd_row ? 56 : 62;      /* one more row: keep Launch clear of the footer */
 
     for (;;) {
         char v[160], err[200];
@@ -1199,17 +1282,21 @@ static int options(void)
         nhits = 0;
         header("PC port  \xc2\xb7  settings");
         value_row(R_RENDERER, sel, y, "Renderer", set.gl ? "OpenGL (graphics card)" : "Software (processor)", 1);
-        y += 62;
+        y += step;
         value_row(R_DISPLAY, sel, y, "Display", set.fullscreen ? "Fullscreen" : "Window", 1);
-        y += 62;
+        y += step;
         value_row(R_WIDE, sel, y, "Widescreen", set.widescreen ? "On  (16:9)" : "Off  (4:3)", 1);
-        y += 62;
+        y += step;
         snprintf(v, sizeof(v), "%dx  \xc2\xb7  %d\xc3\x97%d  \xc2\xb7  %s", set.scale, 512 * set.scale,
                  448 * set.scale, scale_tag(set.scale));
         value_row(R_SCALE, sel, y, "Internal resolution", v, set.gl);
-        y += 62;
+        y += step;
         value_row(R_PAD, sel, y, "Controller", pad_names[pad_get()], 1);
-        y += 62;
+        y += step;
+        if (hd_row) {
+            value_row(R_HD, sel, y, "HD window", set.hd ? "On  (experimental)" : "Off", 1);
+            y += step;
+        }
         value_row(R_DISC, sel, y, "Disc image", base_name(set.disc), 1);
         y += 80;
         {
@@ -1269,12 +1356,16 @@ static int options(void)
             return 0;
         case A_UP:
             sel = sel == R_QUIT ? R_DISC : sel > 0 ? sel - 1 : R_LAUNCH;
+            if (sel == R_HD && !hd_row)
+                sel--;
             if (sel == R_SCALE && !set.gl)
                 sel--;
             break;
         case A_DOWN:
             sel = sel >= R_LAUNCH ? R_RENDERER : sel + 1;
             if (sel == R_SCALE && !set.gl)
+                sel++;
+            if (sel == R_HD && !hd_row)
                 sel++;
             break;
         case A_BACK:
@@ -1296,6 +1387,7 @@ static int options(void)
             case R_DISPLAY: toggle_fullscreen(); break;
             case R_WIDE: set.widescreen = !set.widescreen; break;
             case R_PAD: pad_layout = (pad_get() + d + 3) % 3; pad_save(); break;
+            case R_HD: set.hd = !set.hd; break;
             case R_SCALE:
                 if (act == A_OK)
                     set.scale = set.scale % 6 + 1;
@@ -1353,6 +1445,8 @@ static void game_env(void)
     lp_setenv("XENO_ISO", set.disc);
     lp_setenv("XENO_GAME_DIR", extract_dir);
     lp_setenv("XENO_PC_MODS_DIR", mods_dir);
+    if (shared_orig[0])
+        lp_setenv("XENO_PC_ORIGINAL_DIR", shared_orig);
 #ifdef _WIN32
     /* Saves go in the launcher's data folder (user\ next to the exe when that
      * folder is writable, else %LOCALAPPDATA%\xenosaga-pc), as memcard0. The
@@ -1378,6 +1472,50 @@ static void game_env(void)
         snprintf(old, sizeof(old), "%s%ctextures", mods_dir, LP_SEP);
         lp_setenv("XENO_PC_TEXTURE_DIR", !dir_has_files(t) && dir_has_files(old) ? old : t);
     }
+}
+
+/*
+ * HD mode: starts the HD renderer before the game, on a scene-link ring named
+ * after this launcher's process, and tells the game to publish to it. The
+ * renderer waits for the game's ring, follows it without ever slowing the
+ * game (no lockstep), and closes when the game exits. Its log goes to
+ * hd-renderer.log in the data folder. Nothing happens unless HD mode is on
+ * and xrender.exe is next to the launcher; if it cannot start, the game
+ * starts as usual.
+ */
+static void start_hd(int hd)
+{
+#ifdef _WIN32
+    char exe[LP_PATH + 16], ring[64], log[LP_PATH + 32], aspect[8];
+    const char *argv[16];
+    int n = 0;
+    LpProc *p;
+
+    if (!hd || !hd_available())
+        return;
+    snprintf(exe, sizeof(exe), "%s\\xrender.exe", exe_dir);
+    snprintf(ring, sizeof(ring), "xeno-hd-%d", (int)_getpid());
+    snprintf(log, sizeof(log), "%s%chd-renderer.log", data_dir, LP_SEP);
+    snprintf(aspect, sizeof(aspect), "%s", set.widescreen ? "16:9" : "4:3");
+    lp_remove(log);
+    argv[n++] = exe;
+    argv[n++] = "live";
+    argv[n++] = "--window";
+    argv[n++] = "--ring";
+    argv[n++] = ring;
+    argv[n++] = "--wait";
+    argv[n++] = "120";
+    argv[n++] = "--aspect";
+    argv[n++] = aspect;
+    argv[n] = NULL;
+    if (!(p = lp_spawn(argv, 0, 0, log)))
+        return;
+    /* not waited on: it ends with the game; the handle closes when we exit */
+    (void)p;
+    lp_setenv("XENO_PC_SCENE_CAPTURE", ring);
+#else
+    (void)hd;
+#endif
 }
 
 static void default_scale(void)
@@ -1475,6 +1613,12 @@ int main(int argc, char **argv)
             break;
         } else if (!strcmp(argv[i], "--auto")) {
             auto_start = 1;
+        } else if (!strcmp(argv[i], "--hd")) {
+            set.hd = 1;
+            save_settings();
+        } else if (!strcmp(argv[i], "--no-hd")) {
+            set.hd = 0;
+            save_settings();
         } else if (argv[i][0] != '-' && lp_isfile(argv[i])) {
             if (disc_ok(argv[i], err, sizeof(err)))
                 snprintf(set.disc, sizeof(set.disc), "%s", argv[i]);
@@ -1516,14 +1660,16 @@ int main(int argc, char **argv)
             disc_close(&d);
         }
         if (n > 0) {
-            Conv *c = conv_plan(set.disc, files, n, mods_dir, ffmpeg_cmd, log_path);
-            int missing = c ? conv_missing(c) : 1;
+            int shared = shared_check(files, n);
+            Conv *c = shared ? NULL : conv_plan(set.disc, files, n, mods_dir, ffmpeg_cmd, log_path);
+            int missing = shared ? 0 : c ? conv_missing(c) : 1;
 
             conv_free(c);
             free(files);
             if (!missing) {
                 SDL_Quit();
                 game_env();
+                start_hd(set.hd);
                 lp_exec(game_argv);
                 fprintf(stderr, "xenosaga-launcher: cannot start %s\n", game_argv[0]);
                 return 1;
@@ -1576,6 +1722,7 @@ int main(int argc, char **argv)
     if (!go)
         return 0;
     game_env();
+    start_hd(set.hd);
     lp_exec(game_argv);
     fprintf(stderr, "xenosaga-launcher: cannot start %s\n", game_argv[0]);
     return 1;

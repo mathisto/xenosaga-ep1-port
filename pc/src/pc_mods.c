@@ -13,6 +13,9 @@
  * none has it the game reads the disc. Setting the per-kind variable
  * (XENO_PC_MOVIE_DIR, XENO_PC_MUSIC_DIR) searches that one folder only.
  * XENO_PC_ORIGINAL=0 skips mods/Original (the disc's own data plays).
+ * XENO_PC_ORIGINAL_DIR=<folder> takes Original/<kind> from that folder
+ * instead (<folder>/<kind>): the launcher sets it to share another
+ * install's conversions read-only (the HD package reuses the main one's).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,7 +49,12 @@ int pc_mod_dirs(const char *kind, const char *override_env, PcModDir *out, int m
         out[n++].original = 0;
     }
     if (n < max && !(orig && orig[0] == '0')) {
-        snprintf(out[n].path, sizeof(out[n].path), "%s/Original/%s", root, kind);
+        const char *odir = getenv("XENO_PC_ORIGINAL_DIR");
+
+        if (odir && *odir)
+            snprintf(out[n].path, sizeof(out[n].path), "%s/%s", odir, kind);
+        else
+            snprintf(out[n].path, sizeof(out[n].path), "%s/Original/%s", root, kind);
         out[n++].original = 1;
     }
     return n;
