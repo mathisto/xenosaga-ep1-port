@@ -1353,6 +1353,17 @@ static void game_env(void)
     lp_setenv("XENO_ISO", set.disc);
     lp_setenv("XENO_GAME_DIR", extract_dir);
     lp_setenv("XENO_PC_MODS_DIR", mods_dir);
+#ifdef _WIN32
+    /* Saves go in the launcher's data folder (user\ next to the exe when that
+     * folder is writable, else %LOCALAPPDATA%\xenosaga-pc), as memcard0. The
+     * game reads controller.txt from the parent of XENO_SAVE_DIR, which is
+     * then the same folder pad_path() writes. A value the user set is kept.
+     * On Linux the game's own default is already <data folder>/memcard0. */
+    if (!getenv("XENO_SAVE_DIR") || !*getenv("XENO_SAVE_DIR")) {
+        snprintf(v, sizeof(v), "%s%cmemcard0", data_dir, LP_SEP);
+        lp_setenv("XENO_SAVE_DIR", v);
+    }
+#endif
     lp_setenv("XENO_PC_RENDERER", set.gl ? "gl" : NULL);
     lp_setenv("XENO_PC_FULLSCREEN", set.fullscreen ? "1" : NULL);
     lp_setenv("XENO_PC_WIDESCREEN", set.widescreen ? "1" : NULL);

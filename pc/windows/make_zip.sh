@@ -28,7 +28,12 @@ i686-w64-mingw32-strip "$PKG/Xenosaga.exe"
 cp "$SDL2_MINGW/i686-w64-mingw32/bin/SDL2.dll" "$PKG/"
 cp "$FFMPEG_WIN/bin/ffmpeg.exe" "$FFMPEG_WIN/bin/ffprobe.exe" "$PKG/"
 if [ -f "$GAME_EXE" ]; then
+    # The zip gets a stripped game exe. The unstripped one (DWARF, for
+    # symbolizing crash backtraces with i686-w64-mingw32-addr2line -e) stays
+    # beside the zip as Xenosaga-PC-<commit>-windows-game-debug.exe.
     cp "$GAME_EXE" "$PKG/xenosaga-game.exe"
+    i686-w64-mingw32-strip "$PKG/xenosaga-game.exe"
+    cp "$GAME_EXE" "$OUT/Xenosaga-PC-$VER-windows-game-debug.exe"
 else
     echo "note: no $GAME_EXE yet: the launcher is packaged alone" >&2
 fi
@@ -53,7 +58,12 @@ Folders made next to this file:
   mods\Original      the converted movies (MP4) and music (Ogg)
   mods\Replacements  your own replacement movies, music and HD textures
                      (see mods\README.txt)
-  user\              settings, saves and logs (convert.log)
+  user\              settings, controller.txt and logs (convert.log)
+  user\memcard0\     saves (memory card 1)
+
+If this folder is not writable (for example under Program Files), user\
+moves to %LOCALAPPDATA%\xenosaga-pc (settings to %APPDATA%\xenosaga-pc) and
+mods\ to %LOCALAPPDATA%\xenosaga-pc\mods.
 
 In the game: F11 or Alt+Enter = fullscreen on/off.
 EOF
