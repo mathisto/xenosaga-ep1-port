@@ -209,12 +209,18 @@ static unsigned int ctl_until;
 static uint32_t autopad_parse_bits(const char *p, size_t n);
 uint16_t pc_buttons_read(SDL_GameController *pad, const Uint8 *keys);       /* pc_buttons.c */
 
+unsigned int pc_video_frame_no(void) { return frame_no; }
+
+static void control_exec(const char *path, char *line);
+
 static void control_poll(void)
 {
     static FILE *f;
     static const char *path;
     static char line[512];
     static size_t len;
+    static char held[512];      /* "@<frame> <command>": waits for that frame */
+    static unsigned int held_at;
     int c;
 
     if (!path) {
@@ -230,6 +236,22 @@ static void control_poll(void)
             return;
     }
     clearerr(f);
+    if (frame_no % 30 == 0) {
+        char fp[1100];
+        FILE *o;
+
+        snprintf(fp, sizeof(fp), "%s.frame", path);
+        if ((o = fopen(fp, "w")) != NULL) {
+            fprintf(o, "%u\n", frame_no);
+            fclose(o);
+        }
+    }
+    if (held[0]) {
+        if (frame_no < held_at)
+            return;
+        control_exec(path, held);
+        held[0] = 0;
+    }
     while ((c = fgetc(f)) != EOF) {
         if (c == '\r')     /* a file written on Windows ends its lines with CR LF */
             continue;
@@ -240,6 +262,25 @@ static void control_poll(void)
         }
         line[len] = 0;
         len = 0;
+        if (line[0] == '@') {   /* test tool: deterministic timing for scripted runs */
+            char *sp = strchr(line, ' ');
+
+            held_at = (unsigned int)strtoul(line + 1, NULL, 10);
+            if (!sp)
+                continue;
+            if (frame_no < held_at) {
+                snprintf(held, sizeof(held), "%s", sp + 1);
+                return;
+            }
+            memmove(line, sp + 1, strlen(sp + 1) + 1);
+        }
+        control_exec(path, line);
+    }
+}
+
+static void control_exec(const char *path, char *line)
+{
+    {
         if (strncmp(line, "shot ", 5) == 0) {
             const char *slash = pc_last_sep(path);
             int dl = slash ? (int)(slash - path) : 1;
@@ -283,16 +324,6 @@ static void control_poll(void)
 
             ctl_bits = autopad_parse_bits(line, sl ? (size_t)(sl - line) : strlen(line));
             ctl_until = frame_no + hold;
-        }
-    }
-    if (frame_no % 30 == 0) {
-        char fp[1100];
-        FILE *o;
-
-        snprintf(fp, sizeof(fp), "%s.frame", path);
-        if ((o = fopen(fp, "w")) != NULL) {
-            fprintf(o, "%u\n", frame_no);
-            fclose(o);
         }
     }
 }
