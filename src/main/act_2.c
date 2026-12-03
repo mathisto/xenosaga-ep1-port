@@ -939,7 +939,7 @@ static void ACT_modelDrawSub(Actor *actor)
     }
     /* Draws through the actor's own model when flag 0x4000 is set, else through the shared model entry. */
 #ifdef XENO_PC
-    PC_SCENE_OWNER(actor);
+    PC_SCENE_OWNER_AS(actor, PC_SCENE_OWNER_ACTOR);
 #endif
     if ((actor->flags & 0x4000) != 0) {
         MDL_draw(&actor->model[0].model, matrixBuffer);

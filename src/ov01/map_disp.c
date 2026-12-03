@@ -86,7 +86,13 @@ void mapDisp(int mapNo)
     }
 
     nmlModelSetMapEntry();
+#ifdef XENO_PC
+    PC_SCENE_OWNER_AS(mapData, PC_SCENE_OWNER_BATTLE_MAP);
+#endif
     nmlModelEntry(model);
+#ifdef XENO_PC
+    PC_SCENE_OWNER(0);
+#endif
 }
 
 void mapDispTest(void) {

@@ -44,13 +44,15 @@
 _Static_assert(sizeof(ScnRingHeader) == 4096, "ring header");
 _Static_assert(sizeof(ScnSlotHeader) == 32, "slot header");
 _Static_assert(sizeof(ScnAsset) == 32, "asset header");
-_Static_assert(sizeof(ScnTickHeader) == 192, "tick header");
+_Static_assert(sizeof(ScnTickHeader) == 256, "tick header");
+_Static_assert(sizeof(ScnProReal) == 480, "proreal");
 _Static_assert(sizeof(ScnView) == 224, "view");
-_Static_assert(sizeof(ScnInstance) == 304, "instance");
+_Static_assert(sizeof(ScnInstance) == 352, "instance");
+/* pc_scene_owner_kind takes the PC_SCENE_OWNER_* values of pc_prelude.h, which equal SCN_OWNER_* */
 _Static_assert(sizeof(ScnDraw) == 64, "draw");
 
 int pc_scene_on;
-unsigned int pc_scene_owner;
+unsigned int pc_scene_owner, pc_scene_owner_kind;
 
 /* ---- game structure offsets (checked by _Static_assert in nml_model_set.c) ---- */
 #define LAY_LIGHT_COLOR 0x000
@@ -62,12 +64,21 @@ unsigned int pc_scene_owner;
 #define LAY_FOG_PARA 0x1d0
 #define LAY_MULCOL 0x200
 #define LAY_TRANSPARENCY 0x220
+#define LAY_REFL_TRANSPARENCY 0x224
+#define LAY_PIXEL_ALPHA 0x238
+#define LAY_PART_ALPHA_COUNT 0x2b4
+#define LAY_SPECIAL_ALPHA 0x2bc
+#define LAY_PART_ALPHA 0x2d0
 #define LAY_TEXTURE 0x240
 #define LAY_ALPHA 0x248
 #define LAY_STATUS 0x250
 #define LAY_MODEL 0x254
 #define LAY_MATRICES 0x258
 #define LAY_WINDOW 0x27c
+#define LAY_PROREAL 0x260
+#define LAY_PROREAL_OVERRIDE 0x264
+#define PROREAL_SIZE 0x1d0
+#define PROREAL_TEXTURE 0x1c0
 #define LAY_LEVEL 0x2b0
 #define LAY_FOG_INT 0x2f0
 #define LAY_VIEW_ALPHA 0x300
@@ -303,6 +314,12 @@ static uint64_t block_key(const uint8_t *b)
 }
 
 static uint32_t asset_bytes_tick, assets_tick, cur_tick;
+/* Asset resends (a reader the arena lapped asks for them) happen at most once
+ * every RESEND_MIN_TICKS, and not at all once a single tick has sent more
+ * than half the arena: resending then laps the reader again (a livelock,
+ * phase 3 slow2). */
+#define RESEND_MIN_TICKS 60
+static uint32_t burst_max, last_resend_tick, resends_done, resends_deferred, resends_refused;
 static void arena_put(uint32_t kind, uint64_t key, uint32_t aux0, const void *a, uint32_t na, const void *b, uint32_t nb);
 
 static ModelInfo *model_info(const uint8_t *m)
@@ -404,8 +421,29 @@ static uint64_t texture_key(uint32_t addr)
 #define MAX_RAW 512
 
 typedef struct {
-    uint32_t kind, owner, callsite, layout, model;
+    uint32_t kind, owner, callsite, layout, model, owner_kind, owner_serial;
 } Entry;
+
+/* effect pool slot -> times handed out (pc_scene_spawn, sef.c) */
+#define SPAWN_SLOTS 4096
+static uint32_t spawn_addr[SPAWN_SLOTS], spawn_serial[SPAWN_SLOTS];
+
+static uint32_t *spawn_slot(uint32_t addr)
+{
+    uint32_t i = (addr >> 4) * 0x9E3779B1u >> (32 - 12);
+
+    while (spawn_addr[i] && spawn_addr[i] != addr)
+        i = (i + 1) & (SPAWN_SLOTS - 1);
+    if (!spawn_addr[i])
+        spawn_addr[i] = addr;
+    return &spawn_serial[i];
+}
+
+void pc_scene_spawn(const void *item)
+{
+    if (item)
+        ++*spawn_slot((uint32_t)(uintptr_t)item);
+}
 
 typedef struct {
     ScnDraw d;
@@ -426,6 +464,10 @@ static uint32_t n_raws;
 static uint32_t cnt_parts, cnt_execprog, cnt_progs, cnt_transdata;
 static uint32_t last_family, last_row, last_program, last_added;
 static uint64_t hook_tsc, flush_begin_ns;
+#define MAX_PROREAL 64
+static ScnProReal prtab[MAX_PROREAL];
+static uint32_t n_proreal;
+static float reflrot[2];
 static uint32_t flushes_this_frame, last_frame_seen;
 
 /* layout address -> entry index, rebuilt per tick */
@@ -466,6 +508,8 @@ void pc_scene_entry(int kind, int index, const void *layout, const void *model, 
 
         e->kind = (uint32_t)kind;
         e->owner = pc_scene_owner;
+        e->owner_kind = pc_scene_owner_kind;
+        e->owner_serial = pc_scene_owner_kind == SCN_OWNER_EFFECT && pc_scene_owner ? *spawn_slot(pc_scene_owner) : 0;
         e->callsite = (uint32_t)(uintptr_t)callsite;
         e->layout = (uint32_t)(uintptr_t)layout;
         e->model = (uint32_t)(uintptr_t)model;
@@ -505,6 +549,30 @@ void pc_scene_view(int viewport, const void *camera)
     v->fov = *GF(c, CAM_FOV);
 }
 
+/* nml_packet_add.c, once per frame: the type-2 reflection rotation angles */
+void pc_scene_reflrot(float x, float y)
+{
+    reflrot[0] = x;
+    reflrot[1] = y;
+}
+
+/* the projector parameters a pass-5 draw uses, copied once per tick */
+static uint16_t proreal_index(uint32_t addr)
+{
+    uint32_t k;
+
+    for (k = 0; k < n_proreal; k++)
+        if (prtab[k].addr == addr)
+            return (uint16_t)k;
+    if (n_proreal >= MAX_PROREAL)
+        return 0xFFFF;
+    prtab[k].addr = addr;
+    prtab[k].pad = 0;
+    memcpy(prtab[k].param, PTR(addr), PROREAL_SIZE);
+    prtab[k].texture_key = texture_key(G32(PTR(addr), PROREAL_TEXTURE));
+    return (uint16_t)n_proreal++;
+}
+
 void pc_scene_draw(int pass, int viewport, const void *block, const void *layout)
 {
     uint64_t t0 = __rdtsc();
@@ -526,6 +594,13 @@ void pc_scene_draw(int pass, int viewport, const void *block, const void *layout
     p->d.material_flags = G32(b, BLK_MATFLAGS);
     memcpy(p->d.uv_scroll, b + BLK_TRANSLATION, 8);
     memcpy(p->d.block_multiply, b + BLK_MULCOL, 16);
+    p->d.proreal = 0xFFFF;
+    if (pass == SCN_PASS_PROREAL) {     /* nmlModelRenderProreal: the projector's parameters */
+        uint32_t a = G32(layout, LAY_PROREAL_OVERRIDE) ? G32(layout, LAY_PROREAL_OVERRIDE) : G32(layout, LAY_PROREAL);
+
+        if (a)
+            p->d.proreal = proreal_index(a);
+    }
     pending = p;
     hook_tsc += __rdtsc() - t0;
 }
@@ -844,7 +919,7 @@ static void lockstep_wait(uint64_t seq)
 
 static void reset_tick(void)
 {
-    n_entries = n_culled = n_draws = n_views = n_misses = n_raws = 0;
+    n_entries = n_culled = n_draws = n_views = n_misses = n_raws = n_proreal = 0;
     draws_dropped = 0;
     pending = NULL;
     cnt_parts = cnt_execprog = cnt_progs = cnt_transdata = 0;
@@ -864,7 +939,7 @@ void pc_scene_flush(int end, const void *packet)
             flushes_this_frame = 0;
         last_frame_seen = FrameCount;
         /* entries were made by the control thread before the flush; keep them */
-        n_draws = n_views = n_misses = 0;
+        n_draws = n_views = n_misses = n_proreal = 0;
         pending = NULL;
         return;
     }
@@ -892,14 +967,28 @@ void pc_scene_flush(int end, const void *packet)
         lockstep_wait(seq);
         tsc_calibrate();
         {
-            uint32_t resend = hdr->resend_request;
+            uint32_t resend = hdr->resend_request, keep = 0;
 
-            if (resend) {
-                if (resend & 1)
+            if (resend & 1) {
+                if (burst_max > hdr->arena_size / 2) {
+                    resend &= ~1u;
+                    if (resends_refused++ < 5)
+                        pc_log("scene capture: asset resend refused at tick %u: a %u-byte tick is more than half "
+                               "the %llu MiB arena, a resend would lap the reader again (XENO_PC_SCENE_ARENA_MB)",
+                               cur_tick, burst_max, (unsigned long long)(hdr->arena_size >> 20));
+                } else if (resends_done && cur_tick - last_resend_tick < RESEND_MIN_TICKS) {
+                    resend &= ~1u;
+                    keep = 1;   /* asked again too soon: later */
+                    resends_deferred++;
+                } else {
                     memset(sent, 0, sizeof(sent));
-                hdr->resend_request = 0;
-                pc_log("scene capture: reader asked for a resend (%u) at tick %u", resend, cur_tick);
+                    last_resend_tick = cur_tick;
+                    if (resends_done++ < 20)
+                        pc_log("scene capture: reader asked for an asset resend at tick %u", cur_tick);
+                }
             }
+            if (hdr->resend_request)
+                hdr->resend_request = keep;
             prevset_begin(seq, resend != 0);
         }
         if (verify_every && cur_tick % verify_every == 0)
@@ -952,6 +1041,13 @@ void pc_scene_flush(int end, const void *packet)
             in->kind = e->kind;
             in->entry_index = k;
             in->owner = e->owner;
+            in->owner_kind = e->owner_kind;
+            in->owner_serial = e->owner_serial;
+            memcpy(&in->refl_transparency, L + LAY_REFL_TRANSPARENCY, 12);     /* +0x224..+0x22f */
+            in->pixel_alpha = (int32_t)G32(L, LAY_PIXEL_ALPHA);
+            memcpy(&in->special_block_alpha, L + LAY_SPECIAL_ALPHA, 4);
+            in->part_pixel_alpha_count = G32(L, LAY_PART_ALPHA_COUNT);
+            memcpy(in->part_pixel_alpha, L + LAY_PART_ALPHA, 16);
             in->callsite = e->callsite;
             in->model_addr = G32(L, LAY_MODEL);
             in->model_key = mi ? mi->key : 0;
@@ -990,7 +1086,7 @@ void pc_scene_flush(int end, const void *packet)
             idv[0] = e->owner;
             idv[1] = e->callsite;
             idv[2] = in->model_key;
-            idv[3] = e->kind;
+            idv[3] = e->kind | (uint64_t)e->owner_serial << 32;    /* serial 0: the v1 id */
             base_ids[k] = XXH64(idv, sizeof(idv), 0x1d);
             for (j = 0, n = 0; j < k; j++)
                 if (base_ids[j] == base_ids[k])
@@ -1072,6 +1168,23 @@ void pc_scene_flush(int end, const void *packet)
 
                     arena_put(SCN_ASSET_BLOCK, key, (uint32_t)bi, b, BLK_HEADER, b + off, size < (16u << 20) ? size : 0);
                 }
+                if (G32(b, BLK_FLAGS) & 0x10) {
+                    /* indexed block: nmlPacketAddParts uploads vertex vectors
+                     * from the model's geometry table, which is not captured.
+                     * No disc model has one (phase 4 scan); flag it if one shows up. */
+                    static int warned;
+
+                    if (n_misses < MAX_MISSES) {
+                        misses[n_misses].what = 3;
+                        misses[n_misses].callsite = 0;
+                        misses[n_misses].block_addr = p->block;
+                        misses[n_misses].pad = 0;
+                        n_misses++;
+                    }
+                    if (!warned++)
+                        pc_log("scene capture: tick %u drew an indexed block (flag 0x10) %.32s: its geometry table is "
+                               "not captured", cur_tick, (const char *)b);
+                }
                 p->d.mesh_key = key;
                 p->d.inst = ei >= 0 ? (uint32_t)ei : ~0u;
                 p->d.block_index = (uint16_t)bi;
@@ -1127,6 +1240,19 @@ void pc_scene_flush(int end, const void *packet)
         memcpy(w, raws, n_raws * sizeof(ScnRawStat));
         w += n_raws * sizeof(ScnRawStat);
 
+        th->off_proreal = (uint32_t)(w - pay);
+        th->n_proreal = n_proreal;
+        memcpy(w, prtab, n_proreal * sizeof(ScnProReal));
+        w += n_proreal * sizeof(ScnProReal);
+        for (k = 0; k < n_proreal; k++)
+            if (prtab[k].texture_key && !sent_test_set(prtab[k].texture_key)) {
+                const uint8_t *t = PTR(G32(prtab[k].param, PROREAL_TEXTURE));
+
+                arena_put(SCN_ASSET_TEXTURE, prtab[k].texture_key, 0, t, G32(t, 4), NULL, 0);
+            }
+        th->refl_rot_x = reflrot[0];
+        th->refl_rot_y = reflrot[1];
+
         th->cnt_parts = cnt_parts;
         th->cnt_execprog = cnt_execprog;
         th->cnt_progs = cnt_progs;
@@ -1152,6 +1278,14 @@ void pc_scene_flush(int end, const void *packet)
         else if ((packet_base & 0x0FE00000u) == 0x00E00000u)
             buffer_tick[1] = cur_tick;
 
+        if (asset_bytes_tick > burst_max) {
+            if (asset_bytes_tick > hdr->arena_size / 2 && burst_max <= hdr->arena_size / 2)
+                pc_log("scene capture: tick %u sent %u bytes of assets, more than half the %llu MiB arena; a reader "
+                       "that falls behind will lose assets for good (set XENO_PC_SCENE_ARENA_MB to at least %u)",
+                       cur_tick, asset_bytes_tick, (unsigned long long)(hdr->arena_size >> 20),
+                       (asset_bytes_tick >> 19) + 1);
+            burst_max = asset_bytes_tick;
+        }
         th->ee_ns_serialize = now_ns() - t0;
         sh->size = (uint32_t)(w - pay);
         sh->tick = cur_tick;

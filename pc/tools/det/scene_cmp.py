@@ -21,12 +21,12 @@ import scene_lib as sl  # noqa: E402
 
 TIMING = ('ee_ns_hooks', 'ee_ns_serialize', 't_flush_begin_ns', 't_flush_end_ns')
 SECTIONS = (('views', sl.VIEW), ('inst', sl.INST), ('draws', sl.DRAW), ('lights', sl.LIGHT), ('fogs', sl.FOG),
-            ('misses', sl.MISS), ('device', sl.DEV), ('raw', sl.RAW))
+            ('misses', sl.MISS), ('device', sl.DEV), ('raw', sl.RAW), ('proreal', sl.PROREAL))
 
 
 def header_diff(a, b):
     out = []
-    for f in sl.TICK.names:
+    for f in a.h.dtype.names:
         if f in TIMING:
             continue
         if not np.array_equal(a.h[f], b.h[f]):

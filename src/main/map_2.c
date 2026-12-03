@@ -293,7 +293,7 @@ void MAP_drawUnitAt(MapUnitRecord *unit)
                 nmlModelSetShadowMapEntry();
             }
 #ifdef XENO_PC
-            PC_SCENE_OWNER(unit);
+            PC_SCENE_OWNER_AS(unit, PC_SCENE_OWNER_MAP_UNIT);
 #endif
             nmlModelEntry(model);
 #ifdef XENO_PC

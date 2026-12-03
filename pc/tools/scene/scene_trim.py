@@ -24,12 +24,13 @@ import scene_lib as sl  # noqa: E402
 # payload sections in the order the writer lays them out (pc_scene.c)
 ORDER = (('views', 'off_views', 'n_views'), ('inst', 'off_inst', 'n_inst'), ('matrix', 'off_matrix', 'n_matrix'),
          ('draws', 'off_draw', 'n_draw'), ('lights', 'off_light', 'n_light'), ('fogs', 'off_fog', 'n_fog'),
-         ('misses', 'off_miss', 'n_miss'), ('device', 'off_device', 'n_device'), ('raw', 'off_raw', 'n_raw'))
+         ('misses', 'off_miss', 'n_miss'), ('device', 'off_device', 'n_device'), ('raw', 'off_raw', 'n_raw'),
+         ('proreal', 'off_proreal', 'n_proreal'))
 
 
 def keyframe(t, tables):
     """t's payload with every matrix table inlined."""
-    harr = np.frombuffer(t.buf, sl.TICK, 1).copy()
+    harr = np.frombuffer(t.buf, t.h.dtype, 1).copy()
     h = harr[0]
     inst = t.inst.copy()
     pool = [t.matrix[i] for i in range(len(t.matrix))]
@@ -40,12 +41,15 @@ def keyframe(t, tables):
     mat = np.array(pool, '<f4').reshape(-1, 4, 4) if pool else np.zeros((0, 4, 4), '<f4')
     parts = {'views': t.views.tobytes(), 'inst': inst.tobytes(), 'matrix': mat.tobytes(),
              'draws': t.draws.tobytes(), 'lights': t.lights.tobytes(), 'fogs': t.fogs.tobytes(),
-             'misses': t.misses.tobytes(), 'device': t.device.tobytes(), 'raw': t.raw.tobytes()}
+             'misses': t.misses.tobytes(), 'device': t.device.tobytes(), 'raw': t.raw.tobytes(),
+             'proreal': t.proreal.tobytes()}
     h['n_matrix'] = len(mat)
     h['delta_base_seq'] = np.uint64(0xFFFFFFFFFFFFFFFF)
-    pos = sl.TICK.itemsize
+    pos = harr.itemsize
     body = b''
     for name, off, _ in ORDER:
+        if off not in harr.dtype.names:     # v1/v2: no ProReal section
+            continue
         h[off] = pos
         body += parts[name]
         pos += len(parts[name])

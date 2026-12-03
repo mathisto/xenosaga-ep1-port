@@ -918,7 +918,7 @@ void MapDraw(void)
             nmlModelSetClip(2);
         }
 #ifdef XENO_PC
-        PC_SCENE_OWNER(resource);
+        PC_SCENE_OWNER_AS(resource, PC_SCENE_OWNER_MAP);
 #endif
         nmlModelEntry(resource->culling_map);
 #ifdef XENO_PC

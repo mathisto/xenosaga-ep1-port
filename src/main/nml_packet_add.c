@@ -868,6 +868,9 @@ void nmlPacketAddTransMicrocodeInit(void)
     s_inReflRotX = xglSin(s_inReflRotY);
     if (!(GameLoopState[4] & 1))
         s_inReflRotY += inReflRotYStep;
+#ifdef XENO_PC
+    PC_SCENE(pc_scene_reflrot(s_inReflRotX, s_inReflRotY));
+#endif
     xglMatrixUnit(matrix);
     selected = s_pPacket;
     sceVif1PkCnt(selected.sdk, 0);

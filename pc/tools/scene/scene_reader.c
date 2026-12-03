@@ -18,26 +18,111 @@
  * lockstep writer (XENO_PC_SCENE_LOCKSTEP=1) waits for, and clears it on exit.
  *
  * Linux: POSIX shm. Windows: OpenFileMappingA("Local\\<name>") instead of
- * shm_open/mmap; nothing else changes.
+ * shm_open/mmap, and the process, clock and sleep calls of Win32; the ring
+ * and the stream are the same bytes.
  *
  * Build: cc -O2 -o scene_reader scene_reader.c -lrt
+ *        x86_64-w64-mingw32-gcc -O2 -o scene_reader.exe scene_reader.c
  */
 #define _GNU_SOURCE
 #include <errno.h>
-#include <fcntl.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#ifdef _WIN32
+#include <direct.h>
+#include <windows.h>
+#else
+#include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
-#include <time.h>
 #include <unistd.h>
+#endif
 
 #include "../../src/pc_scene_format.h"
 
+#ifdef _WIN32
+static uint64_t now_ns(void)
+{
+    static LARGE_INTEGER f;
+    LARGE_INTEGER c;
+
+    if (!f.QuadPart)
+        QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&c);
+    return (uint64_t)((double)c.QuadPart * 1e9 / (double)f.QuadPart);
+}
+
+static HANDLE sleep_timer;
+
+static void sleep_us(unsigned us)
+{
+    LARGE_INTEGER due;
+
+    if (!sleep_timer)   /* high-resolution waitable timer (Windows 10 1803+), else Sleep */
+        sleep_timer = CreateWaitableTimerExW(NULL, NULL, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */,
+                                             TIMER_ALL_ACCESS);
+    if (!sleep_timer) {
+        Sleep(us / 1000 ? us / 1000 : 1);
+        return;
+    }
+    due.QuadPart = -(LONGLONG)us * 10;
+    SetWaitableTimer(sleep_timer, &due, 0, NULL, NULL, FALSE);
+    WaitForSingleObject(sleep_timer, INFINITE);
+}
+
+static int process_gone(uint32_t pid)
+{
+    HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    int gone;
+
+    if (!h)
+        return GetLastError() == ERROR_INVALID_PARAMETER;
+    gone = WaitForSingleObject(h, 0) == WAIT_OBJECT_0;
+    CloseHandle(h);
+    return gone;
+}
+
+static uint32_t own_pid(void) { return (uint32_t)GetCurrentProcessId(); }
+
+static double cpu_seconds(void)
+{
+    FILETIME c, e, k, u;
+    ULARGE_INTEGER kk, uu;
+
+    GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
+    kk.LowPart = k.dwLowDateTime;
+    kk.HighPart = k.dwHighDateTime;
+    uu.LowPart = u.dwLowDateTime;
+    uu.HighPart = u.dwHighDateTime;
+    return (double)(kk.QuadPart + uu.QuadPart) / 1e7;
+}
+
+/* the ring the writer created, mapped whole; NULL until it exists */
+static uint8_t *ring_map(const char *name)
+{
+    char full[512];
+    HANDLE h;
+    uint8_t *p;
+
+    snprintf(full, sizeof(full), "Local\\%s", name[0] == '/' ? name + 1 : name);
+    h = OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, full);
+    if (!h)
+        return NULL;
+    p = MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, 0);
+    CloseHandle(h);     /* the view keeps the section */
+    if (p && memcmp(((ScnRingHeader *)p)->magic, SCN_MAGIC, 8) != 0) {
+        UnmapViewOfFile(p);
+        p = NULL;
+    }
+    return p;
+}
+#define make_dir(d) _mkdir(d)
+#else
 static uint64_t now_ns(void)
 {
     struct timespec t;
@@ -45,6 +130,45 @@ static uint64_t now_ns(void)
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
 }
+
+static void sleep_us(unsigned us) { usleep(us); }
+
+static int process_gone(uint32_t pid) { return kill((pid_t)pid, 0) != 0 && errno == ESRCH; }
+
+static uint32_t own_pid(void) { return (uint32_t)getpid(); }
+
+static double cpu_seconds(void)
+{
+    struct rusage ru;
+
+    getrusage(RUSAGE_SELF, &ru);
+    return ru.ru_utime.tv_sec + ru.ru_utime.tv_usec / 1e6 + ru.ru_stime.tv_sec + ru.ru_stime.tv_usec / 1e6;
+}
+
+static uint8_t *ring_map(const char *name)
+{
+    char path[512];
+    struct stat st;
+    uint8_t *base = NULL;
+    int fd;
+
+    snprintf(path, sizeof(path), "%s%s", name[0] == '/' ? "" : "/", name);
+    fd = shm_open(path, O_RDWR, 0600);
+    if (fd >= 0 && fstat(fd, &st) == 0 && st.st_size >= 4096) {
+        base = mmap(NULL, (size_t)st.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (base == MAP_FAILED)
+            base = NULL;
+        else if (memcmp(((ScnRingHeader *)base)->magic, SCN_MAGIC, 8) != 0) {
+            munmap(base, (size_t)st.st_size);
+            base = NULL;
+        }
+    }
+    if (fd >= 0)
+        close(fd);
+    return base;
+}
+#define make_dir(d) mkdir(d, 0755)
+#endif
 
 static volatile sig_atomic_t stop;
 static void on_sig(int s) { (void)s; stop = 1; }
@@ -80,10 +204,13 @@ static int aset_has(uint64_t k)
  * ticks: a snapshot's "same" tables are those of the tick it names
  * (delta_base_seq), which is one the reader consumed recently */
 #define MT_SLOTS 8192
-#define MT_MAPS 4
+#ifndef MT_MAPS
+#define MT_MAPS 8      /* the writer deltas against a consumed tick up to 7 snapshots back
+                          (pc_scene.c PREV_SETS): every tick consumed since must still be held */
+#endif
 typedef struct { uint64_t h; float *m; uint32_t n; } MT;      /* m is owned by the map */
 static MT mt[MT_MAPS][MT_SLOTS];
-static uint64_t mt_seq[MT_MAPS] = { ~0ull, ~0ull, ~0ull, ~0ull };
+static uint64_t mt_seq[MT_MAPS];      /* ~0 = unused (set in main) */
 static int mt_cur;
 
 static void mt_put(uint64_t h, float *m, uint32_t n)    /* takes ownership of m */
@@ -127,9 +254,7 @@ int main(int argc, char **argv)
     const char *name = NULL, *outdir = NULL;
     double max_secs = 1e9;
     unsigned poll_us = 200, slow_ms = 0, every = 1;
-    int i, fd = -1;
-    char path[512];
-    struct stat st;
+    int i;
     uint8_t *base;
     ScnRingHeader *hdr;
     FILE *csv = NULL, *ftick = NULL, *fasset = NULL;
@@ -137,10 +262,10 @@ int main(int argc, char **argv)
     int bcur = 0;
     uint64_t next_seq = 0, arena_pos = 0, t_start;
     uint64_t n_ticks = 0, n_drop = 0, n_torn = 0, n_lapped = 0, bytes_total = 0, asset_total = 0;
-    uint64_t miss_mesh = 0, miss_table = 0, miss_inst = 0;
+    uint64_t miss_mesh = 0, miss_table = 0, miss_inst = 0, miss_base = 0;
     uint64_t *lat = NULL;
     size_t nlat = 0, caplat = 0;
-    struct rusage ru0, ru1;
+    double cpu0;
 
     for (i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-o") && i + 1 < argc)
@@ -162,37 +287,27 @@ int main(int argc, char **argv)
     }
     signal(SIGINT, on_sig);
     signal(SIGTERM, on_sig);
-    snprintf(path, sizeof(path), "%s%s", name[0] == '/' ? "" : "/", name);
     t_start = now_ns();
     /* wait for the writer to create and initialise the ring */
-    for (;;) {
-        fd = shm_open(path, O_RDWR, 0600);
-        if (fd >= 0 && fstat(fd, &st) == 0 && st.st_size >= 4096) {
-            base = mmap(NULL, (size_t)st.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-            if (base != MAP_FAILED && !memcmp(((ScnRingHeader *)base)->magic, SCN_MAGIC, 8))
-                break;
-            if (base != MAP_FAILED)
-                munmap(base, (size_t)st.st_size);
-        }
-        if (fd >= 0)
-            close(fd);
-        fd = -1;
+    while ((base = ring_map(name)) == NULL) {
         if (stop || (now_ns() - t_start) / 1e9 > max_secs)
             return 1;
-        usleep(20000);
+        sleep_us(20000);
     }
     hdr = (ScnRingHeader *)base;
     fprintf(stderr, "scene_reader: ring %s: %u slots x %u bytes, arena %llu bytes, writer pid %u\n", name,
             hdr->slot_count, hdr->slot_size, (unsigned long long)hdr->arena_size, hdr->writer_pid);
     akeys = calloc(1 << AS_BITS, sizeof(uint64_t));
+    for (i = 0; i < MT_MAPS; i++)
+        mt_seq[i] = ~0ull;
     buf[0] = malloc(hdr->slot_size);
     buf[1] = malloc(hdr->slot_size);
     if (outdir) {
         char p[1024];
 
-        mkdir(outdir, 0755);
+        make_dir(outdir);
         snprintf(p, sizeof(p), "%s/ticks.csv", outdir);
-        csv = fopen(p, "w");
+        csv = fopen(p, "wb");
         snprintf(p, sizeof(p), "%s/ticks.bin", outdir);
         ftick = fopen(p, "wb");
         snprintf(p, sizeof(p), "%s/assets.bin", outdir);
@@ -207,11 +322,11 @@ int main(int argc, char **argv)
     hdr->reader_arena = arena_pos;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     if (hdr->version >= 2) {        /* attached: a lockstep writer may publish from here on */
-        __atomic_store_n(&hdr->reader_pid, (uint32_t)getpid(), __ATOMIC_RELEASE);
+        __atomic_store_n(&hdr->reader_pid, own_pid(), __ATOMIC_RELEASE);
         fprintf(stderr, "scene_reader: format v%u, writer flags %#x%s\n", hdr->version, hdr->writer_flags,
                 (hdr->writer_flags & SCN_WRITER_LOCKSTEP) ? " (lockstep)" : "");
     }
-    getrusage(RUSAGE_SELF, &ru0);
+    cpu0 = cpu_seconds();
 
     while (!stop) {
         uint64_t ws = __atomic_load_n(&hdr->write_seq, __ATOMIC_ACQUIRE);
@@ -220,10 +335,10 @@ int main(int argc, char **argv)
         if ((now_ns() - t_start) / 1e9 > max_secs)
             break;
         if (ws == next_seq) {
-            if (kill((pid_t)hdr->writer_pid, 0) != 0 && errno == ESRCH)
+            if (process_gone(hdr->writer_pid))
                 break;
             if (poll_us)
-                usleep(poll_us);
+                sleep_us(poll_us);
             continue;
         }
         if (ws - next_seq > hdr->slot_count - 1) {     /* fell behind: those slots are gone */
@@ -318,6 +433,8 @@ int main(int argc, char **argv)
                             mt_put(inst[k].matrix_hash, m, prev->n);
                         } else if (!mt_get(mt_cur, inst[k].matrix_hash)) {
                             mt_miss++;
+                            if (base_map < 0 && th->delta_base_seq != ~0ull)
+                                miss_base++;    /* the tick it names is no longer held */
                         }
                     }
                 }
@@ -358,15 +475,13 @@ int main(int argc, char **argv)
             hdr->reader_seq = next_seq;
             next_seq++;
             if (slow_ms)
-                usleep(slow_ms * 1000);
+                sleep_us(slow_ms * 1000);
         }
     }
     if (hdr->version >= 2)
         __atomic_store_n(&hdr->reader_pid, 0u, __ATOMIC_RELEASE);
-    getrusage(RUSAGE_SELF, &ru1);
     {
-        double cpu = (ru1.ru_utime.tv_sec - ru0.ru_utime.tv_sec) + (ru1.ru_utime.tv_usec - ru0.ru_utime.tv_usec) / 1e6 +
-                     (ru1.ru_stime.tv_sec - ru0.ru_stime.tv_sec) + (ru1.ru_stime.tv_usec - ru0.ru_stime.tv_usec) / 1e6;
+        double cpu = cpu_seconds() - cpu0;
         double wall = (now_ns() - t_start) / 1e9;
         FILE *out = stdout;
         char p[1024];
@@ -387,6 +502,7 @@ int main(int argc, char **argv)
                     lat[nlat * 9 / 10] / 1e3, lat[nlat * 99 / 100] / 1e3, lat[nlat - 1] / 1e3);
         fprintf(out, "unresolved: meshes %llu, matrix tables %llu, instances %llu\n", (unsigned long long)miss_mesh,
                 (unsigned long long)miss_table, (unsigned long long)miss_inst);
+        fprintf(out, "matrix tables whose delta base was no longer held: %llu\n", (unsigned long long)miss_base);
         fprintf(out, "reader cpu %.3f s over %.1f s wall (%.2f%% of one core), poll %u us, slow %u ms\n", cpu, wall,
                 100.0 * cpu / wall, poll_us, slow_ms);
         if (out != stdout)

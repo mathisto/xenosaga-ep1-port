@@ -6,7 +6,7 @@ import struct
 import numpy as np
 
 SLOT = np.dtype([("seq", "<u8"), ("size", "<u4"), ("tick", "<u4"), ("t_publish_ns", "<u8"), ("arena_head", "<u8")])
-TICK = np.dtype([
+TICK_V1 = np.dtype([
     ("magic", "S4"), ("version", "<u4"), ("tick", "<u4"), ("game_frame", "<u4"), ("vsync", "<u4"), ("present", "<u4"),
     ("flush_in_frame", "<u4"),
     ("n_views", "<u4"), ("n_inst", "<u4"), ("n_draw", "<u4"), ("n_matrix", "<u4"), ("n_light", "<u4"), ("n_fog", "<u4"),
@@ -17,7 +17,9 @@ TICK = np.dtype([
     ("cnt_entries", "<u4"), ("cnt_culled", "<u4"), ("packet_base", "<u4"), ("assets_sent", "<u4"),
     ("asset_bytes", "<u4"), ("matrix_tables_sent", "<u4"), ("matrix_tables_reused", "<u4"),
     ("ee_ns_hooks", "<u8"), ("ee_ns_serialize", "<u8"), ("t_flush_begin_ns", "<u8"), ("t_flush_end_ns", "<u8"),
-    ("delta_base_seq", "<u8"), ("flags", "<u4"), ("pad", "<u4")])     # flags: v2 (0 in v1)
+    ("delta_base_seq", "<u8"), ("flags", "<u4"), ("pad", "<u4")])     # flags: v2 (0 in v1); v1, v2: 192 bytes
+TICK = np.dtype(TICK_V1.descr + [("n_proreal", "<u4"), ("off_proreal", "<u4"), ("refl_rot_x", "<f4"),
+                                 ("refl_rot_y", "<f4"), ("pad3", "<u4", 12)])     # v3: 256 bytes
 VIEW = np.dtype([("viewport", "<u4"), ("camera_addr", "<u4"), ("view_matrix", "<f4", (4, 4)),
                  ("camera_to_world", "<f4", (4, 4)), ("position", "<f4", 4), ("rotation", "<f4", 4),
                  ("screen_scale", "<f4", 4), ("screen_offset", "<f4", 4), ("near", "<f4"), ("far", "<f4"),
@@ -28,21 +30,27 @@ INST = np.dtype([
     ("render_level", "<u4"), ("window", "<u4"), ("light", "<u4"), ("fog", "<u4"), ("matrix_first", "<u4"),
     ("matrix_count", "<u4"), ("transparency_bits", "<u4"), ("matrix_hash", "<u8"), ("alpha", "<u8"),
     ("place", "<f4", (4, 4)), ("multiply_color", "<f4", 4), ("point_position", "<f4", 12),
-    ("point_color", "<f4", 12), ("view_alpha", "<f4", 4), ("view_flags", "<f4", 4)])
+    ("point_color", "<f4", 12), ("view_alpha", "<f4", 4), ("view_flags", "<f4", 4),
+    ("owner_kind", "<u4"), ("owner_serial", "<u4"), ("refl_transparency", "<f4"), ("default_block_alpha", "<f4"),
+    ("alpha_limit", "<f4"), ("pixel_alpha", "<i4"), ("special_block_alpha", "<f4"), ("part_pixel_alpha_count", "<u4"),
+    ("part_pixel_alpha", "<u4", 4)])       # v3: 352 bytes
+INST_V1 = np.dtype([(n, INST.fields[n][0]) for n in INST.names[:INST.names.index("owner_kind")]])   # v1, v2
+OWNER_NAMES = {0: "none", 1: "actor", 2: "map unit", 3: "map", 4: "effect", 5: "battle map"}
 DRAW = np.dtype([
     ("mesh_key", "<u8"), ("draw_id", "<u8"), ("inst", "<u4"), ("block_index", "<u2"), ("pass", "u1"),
     ("viewport", "u1"), ("family", "u1"), ("row", "u1"), ("n_exec", "u1"), ("pad0", "u1"), ("program", "<u2"),
-    ("pad1", "<u2"), ("block_flags", "<u4"), ("material_flags", "<u4"), ("uv_scroll", "<f4", 2),
+    ("proreal", "<u2"), ("block_flags", "<u4"), ("material_flags", "<u4"), ("uv_scroll", "<f4", 2),
     ("block_multiply", "<f4", 4)])
 LIGHT = np.dtype([("color", "<f4", (4, 4)), ("direction", "<f4", (4, 4))])
 FOG = np.dtype([("color", "<f4", 4), ("para", "<f4", 4), ("intensity", "<f4", 4)])
 MISS = np.dtype([("what", "<u4"), ("callsite", "<u4"), ("block_addr", "<u4"), ("pad", "<u4")])
 DEV = np.dtype([("chain_start", "<u4"), ("tick", "<u4"), ("mscal_model", "<u4"), ("mscal_kick", "<u4"),
                 ("direct_codes", "<u4"), ("verts_path", "<u4", 4), ("present", "<u4")])
+PROREAL = np.dtype([("addr", "<u4"), ("pad", "<u4"), ("texture_key", "<u8"), ("param", "u1", 0x1d0)])    # v3
 RAW = np.dtype([("chokepoint", "<u4"), ("callsite", "<u4"), ("count", "<u4"), ("qwords", "<u4")])
 ASSET = np.dtype([("kind", "<u4"), ("size", "<u4"), ("key", "<u8"), ("aux0", "<u4"), ("aux1", "<u4"),
                   ("tick", "<u4"), ("pad", "<u4")])
-for dt, n in ((SLOT, 32), (TICK, 192), (VIEW, 224), (INST, 304), (DRAW, 64), (DEV, 40), (ASSET, 32)):
+for dt, n in ((SLOT, 32), (TICK, 256), (TICK_V1, 192), (PROREAL, 480), (VIEW, 224), (INST, 352), (INST_V1, 304), (DRAW, 64), (DEV, 40), (ASSET, 32)):
     assert dt.itemsize == n, (dt, dt.itemsize, n)
 
 PASS_NAMES = {1: "opaque", 2: "alpha-depth", 3: "alpha", 4: "shadow-tex", 5: "proreal", 6: "drop"}
@@ -53,13 +61,14 @@ class Tick:
     def __init__(self, slot, buf):
         self.slot = slot
         self.buf = buf
-        h = np.frombuffer(buf, TICK, 1)[0]
+        v = int(np.frombuffer(buf, "<u4", 1, 4)[0])
+        h = np.frombuffer(buf, TICK if v >= 3 else TICK_V1, 1)[0]
         self.h = h
 
         def sec(off, n, dt):
             return np.frombuffer(buf, dt, int(h[n]), int(h[off])) if h[n] else np.zeros(0, dt)
         self.views = sec("off_views", "n_views", VIEW)
-        self.inst = sec("off_inst", "n_inst", INST)
+        self.inst = sec("off_inst", "n_inst", INST if int(h["version"]) >= 3 else INST_V1)
         self.draws = sec("off_draw", "n_draw", DRAW)
         self.matrix = (np.frombuffer(buf, "<f4", int(h["n_matrix"]) * 16, int(h["off_matrix"])).reshape(-1, 4, 4)
                        if h["n_matrix"] else np.zeros((0, 4, 4), "<f4"))
@@ -68,8 +77,9 @@ class Tick:
         self.misses = sec("off_miss", "n_miss", MISS)
         self.device = sec("off_device", "n_device", DEV)
         self.raw = sec("off_raw", "n_raw", RAW)
+        self.proreal = sec("off_proreal", "n_proreal", PROREAL) if v >= 3 else np.zeros(0, PROREAL)
 
-    def __getattr__(self, k):
+    def __getattr__(self, k):   # header fields
         return self.h[k]
 
 
@@ -79,6 +89,8 @@ def read_ticks(path):
     while pos + 32 <= len(data):
         s = np.frombuffer(data, SLOT, 1, pos)[0]
         size = int(s["size"])
+        if pos + 32 + size > len(data):     # a run still being written
+            break
         out.append(Tick(s, data[pos + 32:pos + 32 + size]))
         pos += 32 + size
     return out

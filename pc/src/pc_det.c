@@ -18,6 +18,12 @@
  *  - the wall-clock inputs become functions of the field count: the RTC
  *    (sceCdReadClock), the movie clock (pc_movie.c), and SDL audio pacing
  *    (no audio device in this mode);
+ *  - graphics DMA runs in program order: a transfer the game starts
+ *    (xglDmaDirectNormal, xglDmaDirectSrcChain, sceGsPutDrawEnv and the
+ *    other GIF uploads of pc_graphics.c) is finished before the game goes on
+ *    (PC_DET_DMA_WAIT, pc_prelude.h). Otherwise a GIF and a VIF1 transfer
+ *    started between two DMAC polls reach the GS in poll order, not program
+ *    order, and a frame now and then differs;
  *  - the displayed frame is taken after the GS has drawn it (pc_video.c).
  *
  * The game's own random generators (xglSRand, sefRandf, the SSD driver's)

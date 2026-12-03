@@ -23,9 +23,20 @@ extern char __executable_start[], etext[];
 
 /* Scene capture (pc/src/pc_scene.c): hooks at the nml model flush. Off
  * unless XENO_PC_SCENE_CAPTURE is set; then pc_scene_on is 1. The owner is
- * the actor, map unit, map or effect item a caller is about to enter. */
+ * the actor, map unit, map, effect item or battle map a caller is about to
+ * enter, tagged with its kind (the values of SCN_OWNER_* in
+ * pc_scene_format.h). pc_scene_spawn counts each time an effect pool slot is
+ * handed out, so a reused slot reads as a new owner. */
 extern int pc_scene_on;
-extern unsigned int pc_scene_owner;
+extern unsigned int pc_scene_owner, pc_scene_owner_kind;
+/* owner kinds: the same numbers as SCN_OWNER_* in pc/src/pc_scene_format.h */
+#define PC_SCENE_OWNER_ACTOR 1
+#define PC_SCENE_OWNER_MAP_UNIT 2
+#define PC_SCENE_OWNER_MAP 3
+#define PC_SCENE_OWNER_EFFECT 4
+#define PC_SCENE_OWNER_BATTLE_MAP 5
+void pc_scene_spawn(const void *item);
+void pc_scene_reflrot(float x, float y);
 void pc_scene_entry(int kind, int index, const void *layout, const void *model, const void *callsite);
 void pc_scene_view(int viewport, const void *camera);
 void pc_scene_draw(int pass, int viewport, const void *block, const void *layout);
@@ -42,6 +53,7 @@ void pc_scene_raw(int chokepoint, const void *callsite, int qwords);
  * happens to find them. */
 extern int pc_det_on;
 #define PC_DET_DMA_WAIT(chcr) do { if (pc_det_on) while (*(chcr) & 0x100) ; } while (0)
-#define PC_SCENE_OWNER(p) (pc_scene_owner = (unsigned int)(p))
+#define PC_SCENE_OWNER(p) (pc_scene_owner = (unsigned int)(p), pc_scene_owner_kind = 0)
+#define PC_SCENE_OWNER_AS(p, kind) (pc_scene_owner = (unsigned int)(p), pc_scene_owner_kind = (kind))
 
 #endif /* PC_PRELUDE_H */

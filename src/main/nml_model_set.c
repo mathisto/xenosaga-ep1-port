@@ -282,6 +282,17 @@ _Static_assert(__builtin_offsetof(LayoutStore, fields.fogColor) == 0x1c0, "scene
 _Static_assert(__builtin_offsetof(LayoutStore, fields.fogPara) == 0x1d0, "scene capture");
 _Static_assert(__builtin_offsetof(LayoutStore, fields.multiplyColor) == 0x200, "scene capture");
 _Static_assert(__builtin_offsetof(LayoutStore, fields.transparency) == 0x220, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.reflTransparency) == 0x224, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.defaultBlockAlpha) == 0x228, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.alphaLimit) == 0x22c, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.pixelAlpha) == 0x238, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.partPixelAlphaCount) == 0x2b4, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.specialBlockAlpha) == 0x2bc, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.partPixelAlpha) == 0x2d0, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.proreal) == 0x260, "scene capture");
+_Static_assert(__builtin_offsetof(LayoutStore, fields.prorealOverride) == 0x264, "scene capture");
+_Static_assert(sizeof(NmlProRealParam) == 0x1d0, "scene capture");
+_Static_assert(__builtin_offsetof(NmlProRealParam, texture) == 0x1c0, "scene capture");
 _Static_assert(__builtin_offsetof(LayoutStore, fields.texture) == 0x240, "scene capture");
 _Static_assert(__builtin_offsetof(LayoutStore, fields.alpha) == 0x248, "scene capture");
 _Static_assert(__builtin_offsetof(LayoutStore, fields.render_status) == 0x250, "scene capture");
@@ -4146,7 +4157,7 @@ static int nmlModelRenderProreal(LayoutStore *model, int frame)
             }
             nmlPacketAddGsFlush();
 #ifdef XENO_PC
-            PC_SCENE(pc_scene_draw(5, -1, &entry->block, layout));
+            PC_SCENE(pc_scene_draw(5, model->fields.window, &entry->block, layout));
 #endif
             nmlPacketAddExecProg(&entry->block,
                                  layout, 1, 0);
@@ -4224,7 +4235,7 @@ render_body:
                 break;
             }
 #ifdef XENO_PC
-            PC_SCENE(pc_scene_draw(4, -1, material, layout));
+            PC_SCENE(pc_scene_draw(4, frame, material, layout));
 #endif
             nmlPacketAddExecProg(material,
                                  layout, 0, 0);

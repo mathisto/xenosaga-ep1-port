@@ -35,6 +35,20 @@
  *   2  phase 4: ScnRingHeader gains reader_pid and writer_flags (from its
  *      padding; the header stays 4 KiB); ScnTickHeader.pad[0] becomes flags
  *      (SCN_WRITER_*). A version 1 stream reads as version 2 with all three 0.
+ *   3  phase 4: ScnInstance grows from 304 to 352 bytes, appending at 304:
+ *      owner_kind, owner_serial (the instance id hashes the serial in: an
+ *      effect pool slot handed out again gets a new id), and the layout's
+ *      alpha state the packet builders read (nml_packet_add.c):
+ *      refl_transparency, default_block_alpha, alpha_limit, pixel_alpha,
+ *      special_block_alpha, part_pixel_alpha_count, part_pixel_alpha[4].
+ *      ScnTickHeader grows from 192 to 256 bytes, appending at 192:
+ *      n_proreal, off_proreal (a new section of ScnProReal records, laid
+ *      out after the raw-GS records), refl_rot_x, refl_rot_y. ScnDraw.pad1
+ *      becomes proreal (pass-5 draws: index of their projector's ScnProReal),
+ *      and pass-4 and pass-5 draws carry their real viewport (was 0xFF).
+ *      ScnMiss.what gains 3. Streams of versions 1 and 2 read as version 3
+ *      with ScnTickHeader at 192 bytes, ScnInstance at 304 bytes, no
+ *      ProReal section, and the new fields 0.
  */
 #ifndef PC_SCENE_FORMAT_H
 #define PC_SCENE_FORMAT_H
@@ -42,7 +56,7 @@
 #include <stdint.h>
 
 #define SCN_MAGIC "XSCNRNG1"
-#define SCN_VERSION 2
+#define SCN_VERSION 3
 
 enum {                          /* ScnRingHeader.writer_flags, ScnTickHeader.flags */
     SCN_WRITER_LOCKSTEP = 1,    /* the writer waits for the reader (see above) */
@@ -142,7 +156,14 @@ typedef struct ScnTickHeader {
                                    ~0 = none, every table is sent */
     uint32_t flags;             /* v2: SCN_WRITER_* in force for this tick */
     uint32_t pad;
-} ScnTickHeader;
+    /* v3 (versions 1 and 2 end here, at 192 bytes) */
+    uint32_t n_proreal, off_proreal;    /* +192 the tick's ScnProReal table */
+    float refl_rot_x, refl_rot_y;       /* +200 the reflection rotation of materials with
+                                           material flag 0x2000 (nmlPacketAddReflRot type 2):
+                                           RotY(refl_rot_y) then RotX(refl_rot_x), rows 0-2 at
+                                           VU1 1004; other reflecting materials use identity */
+    uint32_t pad3[12];
+} ScnTickHeader;                /* v3: 256 bytes */
 
 typedef struct ScnView {
     uint32_t viewport;          /* 0 main, 1..3 sub-windows */
@@ -168,8 +189,18 @@ typedef struct ScnFog {
     float intensity[4];         /* per viewport */
 } ScnFog;
 
+enum {                          /* ScnInstance.owner_kind (v3) */
+    SCN_OWNER_NONE = 0,
+    SCN_OWNER_ACTOR = 1,        /* field/event actor (act_2.c) */
+    SCN_OWNER_MAP_UNIT = 2,     /* field map unit (map_2.c) */
+    SCN_OWNER_MAP = 3,          /* field map resource (map_1.c) */
+    SCN_OWNER_EFFECT = 4,       /* effect pool item (sv_get_image_item.c) */
+    SCN_OWNER_BATTLE_MAP = 5    /* battle map data (ov01 map_disp.c) */
+};
+
 typedef struct ScnInstance {
-    uint64_t instance_id;       /* proposed stable id: hash(owner, entry call site, model key, kind) + nth */
+    uint64_t instance_id;       /* proposed stable id: hash(owner, entry call site, model key, kind,
+                                   owner_serial) + nth */
     uint64_t model_key;         /* content hash of the LEX model (SCN_ASSET_MODEL) */
     uint64_t texture_key;       /* content hash of the XTX set (SCN_ASSET_TEXTURE), 0 = none */
     uint32_t kind;              /* SCN_ENTRY_* */
@@ -190,7 +221,23 @@ typedef struct ScnInstance {
     float point_position[12];   /* 3 point lights (world space) */
     float point_color[12];
     float view_alpha[4], view_flags[4];
-} ScnInstance;
+    /* v3 (versions 1 and 2 end here, at 304 bytes) */
+    uint32_t owner_kind;        /* +304 SCN_OWNER_* */
+    uint32_t owner_serial;      /* +308 times the owner's pool slot was handed out since capture
+                                   began (effect items; 0 for other owners) */
+    float refl_transparency;    /* +312 layout +0x224 (nmlModelSetReflTransparency): reflection
+                                   strip alpha; the game uses 2.0 for "eye" blocks of face models */
+    float default_block_alpha;  /* +316 layout +0x228: block alpha in the entry's own window
+                                   (view_alpha[viewport] in the others) */
+    float alpha_limit;          /* +320 layout +0x22c */
+    int32_t pixel_alpha;        /* +324 layout +0x238: the alpha-test reference (GS TEST AREF) */
+    float special_block_alpha;  /* +328 layout +0x2bc: block alpha of "lenz"/"eye" blocks of
+                                   face models (the glasses-lens highlight) */
+    uint32_t part_pixel_alpha_count;    /* +332 layout +0x2b4: entries used of the next */
+    uint32_t part_pixel_alpha[4];       /* +336 layout +0x2d0: per part, low 16 bits the
+                                           alpha-test reference, high 16 the part id (a block
+                                           whose partId matches uses that reference) */
+} ScnInstance;                  /* v3: 352 bytes */
 
 typedef struct ScnDraw {
     uint64_t mesh_key;          /* content hash of the block (SCN_ASSET_BLOCK) */
@@ -198,13 +245,14 @@ typedef struct ScnDraw {
     uint32_t inst;              /* index into the tick's instance table */
     uint16_t block_index;       /* index of the block in its model */
     uint8_t pass;               /* SCN_PASS_* */
-    uint8_t viewport;
+    uint8_t viewport;           /* passes 4 and 5: the viewport whose camera they use (v1/v2: 0xFF) */
     uint8_t family;             /* VU1 microcode family (NmlMicrocode 1..7) */
     uint8_t row;                /* program row (0 Zbuf, 1 Face, 2 Back, 3 normal, 4/5 extended) */
     uint8_t n_exec;             /* programs this draw ran (2 for two-sided blocks) */
     uint8_t pad0;
     uint16_t program;           /* last VU1 entry point (pairs) */
-    uint16_t pad1;
+    uint16_t proreal;           /* v3: pass 5: index of the projector's ScnProReal in this tick,
+                                   0xFFFF = none (v1/v2: padding) */
     uint32_t block_flags;       /* block->flags at draw time (hidden bit etc.) */
     uint32_t material_flags;
     float uv_scroll[2];         /* block translationX/Y at draw time */
@@ -212,7 +260,8 @@ typedef struct ScnDraw {
 } ScnDraw;                      /* 64 bytes */
 
 typedef struct ScnMiss {        /* a packet-add call the recorder could not tie to a draw */
-    uint32_t what;              /* 1 TransData without a pending draw, 2 Parts without a hook */
+    uint32_t what;              /* 1 TransData without a pending draw, 2 Parts without a hook,
+                                   3 (v3) an indexed block (flag 0x10): its geometry table is not captured */
     uint32_t callsite;
     uint32_t block_addr;
     uint32_t pad;
@@ -236,5 +285,22 @@ typedef struct ScnRawStat {     /* a raw-GS producer seen this tick: return addr
     uint32_t count;
     uint32_t qwords;
 } ScnRawStat;
+
+/* v3: the ProReal parameters a projected-texture pass (5) used: the
+ * projector layout's NmlProRealParam (include/main/nml_model_set.h) as it was
+ * when the pass drew. Notable fields of param: projection_transform (+0x40, a
+ * 4x4 the receiver's placement is multiplied by: VU1 0x3ec gets
+ * projection_transform x place), normal_transform (+0x80, replaces the light
+ * normal matrix), block_material_data (+0xc0, 4 qwords to VU1 0x3d1 in place
+ * of the light colors), projection_entry (+0x11c), texture_gs_parameters
+ * (+0x130: TEX0 and CLAMP values), +0x140 (one qword to VU1, as is),
+ * reference_point (+0x190), bounds_min / bounds_max (+0x1a0 / +0x1b0, the
+ * culling box), texture (+0x1c0), GS ALPHA (+0x1c8). */
+typedef struct ScnProReal {
+    uint32_t addr;              /* identity within a tick */
+    uint32_t pad;
+    uint64_t texture_key;       /* SCN_ASSET_TEXTURE key when param's texture is an XTX set, else 0 */
+    uint8_t param[0x1d0];
+} ScnProReal;                   /* 480 bytes */
 
 #endif
