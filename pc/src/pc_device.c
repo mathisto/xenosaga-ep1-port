@@ -291,12 +291,17 @@ int sceGsSyncV(int mode)
             pc_det_ee_wait(2);
         return (int)(pc_vsync_count & 1);
     }
-    pthread_mutex_lock(&vs_lock);
-    seen = pc_vsync_count;
-    while (pc_vsync_count == seen)
-        pthread_cond_wait(&vs_cond, &vs_lock);
-    seen = pc_vsync_count;
-    pthread_mutex_unlock(&vs_lock);
+    {
+        unsigned long long w0 = pc_ee_wait_begin();
+
+        pthread_mutex_lock(&vs_lock);
+        seen = pc_vsync_count;
+        while (pc_vsync_count == seen)
+            pthread_cond_wait(&vs_cond, &vs_lock);
+        seen = pc_vsync_count;
+        pthread_mutex_unlock(&vs_lock);
+        pc_ee_wait_end(w0);
+    }
     return (int)(seen & 1);
 }
 

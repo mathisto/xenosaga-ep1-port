@@ -196,6 +196,86 @@ static void pc_kernel_poll_interrupts(void)
         thread_wakeup(wak[i]);
 }
 
+/* ---- XENO_PC_EE_STATS=<file>: how long the EE host thread works per game
+ * frame. Every wait of the EE thread (no thread ready, sceGsSyncV) is timed;
+ * at the first wait after the game's FrameCount moves, the frame that just
+ * ended is recorded as its wall time and its wall time minus waits. The file
+ * is written at exit as CSV "frame,busy_us,wall_us". Spins on hardware state
+ * (pc_kernel_yield) count as work: they cost the EE thread its time. ---- */
+static int ee_stats = -1;
+static unsigned long long ee_frame_t0, ee_idle_ns;
+static unsigned int ee_frame_seen;
+static uint32_t *ee_rec;
+static size_t ee_nrec, ee_caprec;
+
+static unsigned long long ee_now_ns(void)
+{
+    struct timespec t;
+
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (unsigned long long)t.tv_sec * 1000000000ull + (unsigned long long)t.tv_nsec;
+}
+
+static void ee_stats_write(void)
+{
+    FILE *f = fopen(getenv("XENO_PC_EE_STATS"), "w");
+    size_t i;
+
+    if (!f)
+        return;
+    fprintf(f, "frame,busy_us,wall_us\n");
+    for (i = 0; i < ee_nrec; i++)
+        fprintf(f, "%u,%u,%u\n", ee_rec[3 * i], ee_rec[3 * i + 1], ee_rec[3 * i + 2]);
+    fclose(f);
+}
+
+unsigned long long pc_ee_wait_begin(void)
+{
+    extern unsigned int FrameCount;
+    unsigned long long now;
+
+    if (ee_stats < 0) {
+        const char *e = getenv("XENO_PC_EE_STATS");
+
+        ee_stats = e && *e;
+        if (ee_stats)
+            atexit(ee_stats_write);
+    }
+    if (!ee_stats)
+        return 0;
+    now = ee_now_ns();
+    if (!ee_frame_t0) {
+        ee_frame_t0 = now;
+        ee_frame_seen = FrameCount;
+    } else if (FrameCount != ee_frame_seen) {
+        unsigned long long wall = now - ee_frame_t0;
+
+        if (ee_nrec == ee_caprec) {
+            size_t cap = ee_caprec ? ee_caprec * 2 : 65536;
+            uint32_t *r = realloc(ee_rec, cap * 3 * sizeof(uint32_t));
+
+            if (!r)
+                return now;
+            ee_rec = r;
+            ee_caprec = cap;
+        }
+        ee_rec[3 * ee_nrec] = ee_frame_seen;
+        ee_rec[3 * ee_nrec + 1] = (uint32_t)((wall > ee_idle_ns ? wall - ee_idle_ns : 0) / 1000);
+        ee_rec[3 * ee_nrec + 2] = (uint32_t)(wall / 1000);
+        ee_nrec++;
+        ee_frame_t0 = now;
+        ee_idle_ns = 0;
+        ee_frame_seen = FrameCount;
+    }
+    return now;
+}
+
+void pc_ee_wait_end(unsigned long long t0)
+{
+    if (t0)
+        ee_idle_ns += ee_now_ns() - t0;
+}
+
 /* Switches to the highest-priority ready thread (the current one may stay). */
 static void reschedule(void)
 {
@@ -221,6 +301,7 @@ static void reschedule(void)
         }
         {
             struct timespec ts;
+            unsigned long long w0 = pc_ee_wait_begin();
 
             pthread_mutex_lock(&pc_intr_lock);
             clock_gettime(CLOCK_REALTIME, &ts);
@@ -232,6 +313,7 @@ static void reschedule(void)
             if (!pc_intr_nsignal && !pc_intr_nwakeup)
                 pthread_cond_timedwait(&pc_intr_cond, &pc_intr_lock, &ts);
             pthread_mutex_unlock(&pc_intr_lock);
+            pc_ee_wait_end(w0);
         }
     }
     if (next == pc_cur)

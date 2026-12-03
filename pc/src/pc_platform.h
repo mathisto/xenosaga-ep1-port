@@ -58,6 +58,11 @@ enum {                                  /* counters in the state trace (XENO_PC_
 };
 void pc_det_count_add(int which, uint32_t n);
 void pc_det_ee_wait(int why);           /* EE host thread: 1 idle, 2 sceGsSyncV */
+/* XENO_PC_EE_STATS=<file> (pc_kernel.c): the EE host thread brackets each wait
+ * (idle, sceGsSyncV) with these; at exit the file gets one line per game frame
+ * with the time the EE spent working in it. begin returns 0 when stats are off. */
+unsigned long long pc_ee_wait_begin(void);
+void pc_ee_wait_end(unsigned long long t0);
 int pc_det_ee_state(void);              /* device thread: 0 = the EE is running */
 void pc_det_ee_release(void);
 uint64_t pc_det_field_sample(uint64_t field);
