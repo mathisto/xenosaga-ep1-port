@@ -372,15 +372,54 @@ void lp_proc_kill(LpProc *p) { TerminateProcess(p->proc, 1); }
 /* No exec on Windows: start the game, wait for it, pass its exit code on. */
 int lp_exec(const char *const argv[])
 {
-    STARTUPINFOA si;
+    STARTUPINFOEXA si;
     PROCESS_INFORMATION pi;
     static char cmd[32768];
+    static unsigned char attr_buf[256];
+    HANDLE std[3], list[3];
+    SIZE_T attr_size = 0;
     DWORD code = 1;
+    int i, j, n = 0;
 
     memset(&si, 0, sizeof(si));
-    si.cb = sizeof(si);
+    si.StartupInfo.cb = sizeof(si);
+    /* The game's log goes where the launcher's stdout and stderr go (a file
+     * or the console it was started from), as exec keeps them on Linux; only
+     * those handles are inherited. */
+    std[0] = GetStdHandle(STD_INPUT_HANDLE);
+    std[1] = GetStdHandle(STD_OUTPUT_HANDLE);
+    std[2] = GetStdHandle(STD_ERROR_HANDLE);
+    for (i = 0; i < 3; i++) {
+        if (!std[i] || std[i] == INVALID_HANDLE_VALUE || GetFileType(std[i]) == FILE_TYPE_UNKNOWN ||
+            !SetHandleInformation(std[i], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)) {
+            std[i] = NULL;
+            continue;
+        }
+        for (j = 0; j < n && list[j] != std[i]; j++)
+            ;
+        if (j == n)
+            list[n++] = std[i];
+    }
+    if (n) {
+        InitializeProcThreadAttributeList(NULL, 1, 0, &attr_size);
+        si.lpAttributeList = attr_size <= sizeof(attr_buf) ? (LPPROC_THREAD_ATTRIBUTE_LIST)attr_buf : NULL;
+        if (si.lpAttributeList &&
+            (!InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &attr_size) ||
+             !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, list,
+                                        (size_t)n * sizeof(HANDLE), NULL, NULL)))
+            si.lpAttributeList = NULL;
+        if (si.lpAttributeList) {
+            si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            si.StartupInfo.hStdInput = std[0];
+            si.StartupInfo.hStdOutput = std[1];
+            si.StartupInfo.hStdError = std[2];
+        } else {
+            n = 0;      /* no handle list: inherit nothing rather than everything */
+        }
+    }
     quote_args(argv, cmd, sizeof(cmd));
-    if (!CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+    if (!CreateProcessA(NULL, cmd, NULL, NULL, n > 0, n ? EXTENDED_STARTUPINFO_PRESENT : 0, NULL, NULL,
+                        &si.StartupInfo, &pi))
         return -1;
     CloseHandle(pi.hThread);
     WaitForSingleObject(pi.hProcess, INFINITE);

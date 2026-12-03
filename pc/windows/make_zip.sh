@@ -34,7 +34,9 @@ else
 fi
 cp "$SDL2_MINGW/LICENSE.txt" "$PKG/licenses/SDL2.txt"
 cp "$FFMPEG_WIN/LICENSE.txt" "$PKG/licenses/ffmpeg.txt" 2>/dev/null || true
-cp /usr/share/licenses/noto-fonts/LICENSE "$PKG/licenses/NotoSans.txt" 2>/dev/null || true
+# Noto Sans, the launcher's font: Arch's noto-fonts, or Debian/Ubuntu's fonts-noto-core
+cp /usr/share/licenses/noto-fonts/LICENSE "$PKG/licenses/NotoSans.txt" 2>/dev/null ||
+    cp /usr/share/doc/fonts-noto-core/copyright "$PKG/licenses/NotoSans.txt" 2>/dev/null || true
 cat > "$PKG/README.txt" <<'EOF'
 Xenosaga Episode I - PC port (Windows)
 ======================================

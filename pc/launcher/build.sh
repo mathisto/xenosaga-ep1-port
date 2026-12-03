@@ -32,7 +32,11 @@ win32)
     CFLAGS=(-O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-format-truncation
             -I"$SDL2_MINGW/i686-w64-mingw32/include/SDL2" -D__USE_MINGW_ANSI_STDIO=1 -Dmain=SDL_main)
     "${WINDRES:-i686-w64-mingw32-windres}" -I pc/windows pc/windows/launcher.rc -O coff -o "$OUT/launcher.res.o"
-    LIBS=("$OUT/launcher.res.o" -L"$SDL2_MINGW/i686-w64-mingw32/lib" -static-libgcc -lmingw32 -lSDL2main -lSDL2 -mwindows -lshell32)
+    # winpthreads static, whole (libgcc's thread hooks refer to it after the
+    # last -l): the zip ships no libwinpthread-1.dll, and a 64-bit one on PATH
+    # fails the start with 0xC000007B
+    LIBS=("$OUT/launcher.res.o" -L"$SDL2_MINGW/i686-w64-mingw32/lib" -static-libgcc -lmingw32 -lSDL2main -lSDL2 -mwindows -lshell32
+          -Wl,-Bstatic,--whole-archive -lwinpthread -Wl,--no-whole-archive,-Bdynamic)
     PLAT=$SRC/lplat_win32.c
     BIN=$OUT/xenosaga-launcher.exe
     ;;

@@ -7,6 +7,33 @@ AppImage: `Xenosaga.exe` (the launcher) next to `xenosaga-game.exe` (the game; a
 gamepad-friendly launcher, first-run conversion into `mods\Original`, and
 Launch.
 
+## Status: the game builds and runs on Windows (2026-12-03)
+
+`python3 pc/configure.py --target win32 && ninja -f build-win/build.ninja`
+builds `build-win/xenosaga-game.exe` with MinGW-w64 (i686, GCC 13). Tested
+on Windows 11 with an RTX 5070 Ti: boot logos, title, New Game, the
+prologue and opening movies from the disc image through ffmpeg, the first
+field (Virtual Tutorial, frames matching the Linux build's), OpenGL in a
+window with WASAPI sound, a controller, and `Xenosaga.exe` starting the game.
+How each Linux dependency was replaced:
+
+| Linux | Windows (`#ifdef _WIN32`, `pc_win32.c`) |
+| --- | --- |
+| `mmap` of the EE windows | EE RAM is part of the exe: image base `0x000F0000`, first section `.eeram` (uninitialized) up to `0x02000000` (`build-win/game.ld` from `configure.py`). The kernel maps the image before anything else, so no loader data can take that range. The other windows come from a TLS callback. `XENO_PC_MEMMAP=1` logs the address map. |
+| `ucontext` threads | Fibers (`pc_fiber_*`) |
+| `fork` / `execvp` / pipes | `pc_spawn`: `CreateProcess` with only the child's handles; C descriptors above 2 (ffmpeg's `pipe:3`) through the C runtime's `lpReserved2` block. `ffmpeg.exe` next to the exe first. |
+| `SIGFPE` / `SIGTRAP` / `SIGSEGV` (PS2 floats, unaligned moves) | one vectored exception handler (`pc_fpu.c`) on the same decoder |
+| crash backtrace, `SIGUSR1` dump | unhandled-exception filter, frame-pointer walk |
+| futex | `WaitOnAddress` |
+| `/proc/self/exe`, `sched_getaffinity`, `pread`, `fnmatch`, `setenv` | `GetModuleFileName`, affinity mask, `ReadFile` at an offset, small helpers |
+| `$XDG_DATA_HOME/xenosaga-pc` | `%LOCALAPPDATA%\xenosaga-pc` (or `XENO_SAVE_DIR`) |
+| C symbols, ELF | `_` prefix on PE/COFF: `link_glue.py --target win32`, `pcfix.py --label-prefix _` for `__asm__("name")` labels |
+
+`python3 pc/tools/abi_check.py` compares every struct, union, enum and typedef
+of the 378 game and IOP units between `build-pc` and `build-win` (DWARF
+sizes and offsets): 0 differences. `-mno-ms-bitfields` is required; without
+it bit-field structs differ.
+
 ## What is ready
 
 | Piece | State |
@@ -31,7 +58,7 @@ The SDKs (not in git) live in `build-win/sdk/`: `sdl2/SDL2-2.32.10` (from
 `ffmpeg/ffmpeg-n8.1-latest-win64-gpl-8.1` (github.com/BtbN/FFmpeg-Builds).
 Compilers: `mingw-w64-gcc` (installed).
 
-## What is left: the game itself (the real work)
+## The plan for the game (done; see Status above for what was built)
 
 The game binary (`xenosaga-game.exe` on Windows) is `gcc -m32` ELF code that relies on Linux in a handful of
 well-contained places. A Windows build is **i686-w64-mingw32** (32-bit: the
