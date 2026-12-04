@@ -1,9 +1,9 @@
 {
   "name": "minigame-casino",
   "order": 60,
-  "about": "Mini-game 14 (casino) started in the tutorial field with the minigame test command, as the item menu's passport would; CIRCLE every 120 frames. It hangs today in its music setup (see research 80), so it runs at 16:9 only and the harness stops it after 150 s without a new frame.",
+  "about": "Mini-game 14 (casino) started in the tutorial field with the minigame test command, as the item menu's passport would; CIRCLE every 120 frames, for about a minute of the casino after it starts.",
   "deterministic": true,
-  "exit_frame": 7440,
+  "exit_frame": 9600,
   "autopad": "2500:START,2620:CIRCLE,2740:CIRCLE,2860:CIRCLE,2980:CIRCLE",
   "control": [
     "@include field",
@@ -24,7 +24,24 @@
     "@7000 CIRCLE",
     "@7120 CIRCLE",
     "@7240 CIRCLE",
-    "@7360 CIRCLE"
+    "@7360 CIRCLE",
+    "@7480 CIRCLE",
+    "@7600 CIRCLE",
+    "@7720 CIRCLE",
+    "@7840 CIRCLE",
+    "@7960 CIRCLE",
+    "@8080 CIRCLE",
+    "@8200 CIRCLE",
+    "@8320 CIRCLE",
+    "@8440 CIRCLE",
+    "@8560 CIRCLE",
+    "@8680 CIRCLE",
+    "@8800 CIRCLE",
+    "@8920 CIRCLE",
+    "@9040 CIRCLE",
+    "@9160 CIRCLE",
+    "@9280 CIRCLE",
+    "@9400 CIRCLE"
   ],
   "game_shot_every": 120,
   "marks": {
@@ -32,14 +49,13 @@
     "5540": "after 0.5 min",
     "6040": "later",
     "6640": "later still",
-    "7340": "end"
+    "7340": "a minute in",
+    "8400": "later in play",
+    "9500": "end"
   },
   "checks": {
     "log_has": [
       "playtest: mini-game 14 starts"
     ]
-  },
-  "aspects": [
-    "16:9"
-  ]
+  }
 }
