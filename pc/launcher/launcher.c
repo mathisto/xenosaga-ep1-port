@@ -23,7 +23,10 @@
  * launcher.ini's hd_text= (a, b, c1, c2 or c3; default c1) is the text style
  * it starts with; F4 in the HD window cycles them. hd_shadow= (0 to 2, default
  * 1) scales the HD text's drop shadow offset: 1 is the game's +2,+3 pixels,
- * which shows more shadow beside the thinner HD letters.
+ * which shows more shadow beside the thinner HD letters. hd_tex= (1, the
+ * default, or 0) passes the HD texture pack, the hd-tex folder next to
+ * xrender.exe, as --hd-tex when that folder exists (the renderer's
+ * tools/phase5/build_pack.py builds it from the player's own disc).
  *
  * Shared conversions: launcher.ini's shared_mods=<another install's mods
  * folder> (relative to the launcher's folder, or absolute) is used read-only
@@ -60,6 +63,7 @@ typedef struct Settings {
     char disc[LP_PATH], shared_mods[LP_PATH];
     char hd_text[8];            /* the HD window's starting text style: a, b, c1, c2 or c3 */
     double hd_shadow;           /* the HD text's drop shadow offset, times the game's (0 to 2) */
+    int hd_tex;                 /* use the HD texture pack (hd-tex next to xrender.exe) when it exists */
 } Settings;
 
 static Settings set;
@@ -115,6 +119,7 @@ static void load_settings(void)
     set.shared_mods[0] = 0;
     snprintf(set.hd_text, sizeof(set.hd_text), "c1");
     set.hd_shadow = 1.0;
+    set.hd_tex = 1;
     if (!f) {
         set.aspect = WS_SCREEN;
         return;
@@ -155,6 +160,8 @@ static void load_settings(void)
         else if (!strcmp(line, "hd_text") && (!strcmp(v, "a") || !strcmp(v, "b") || !strcmp(v, "c1") ||
                                               !strcmp(v, "c2") || !strcmp(v, "c3")))
             snprintf(set.hd_text, sizeof(set.hd_text), "%s", v);
+        else if (!strcmp(line, "hd_tex"))
+            set.hd_tex = atoi(v) != 0;
         else if (!strcmp(line, "hd_shadow")) {
             char *end;
             double d = strtod(v, &end);
@@ -225,7 +232,8 @@ static void save_settings(void)
     fprintf(f, "renderer=%s\nfullscreen=%d\nwidescreen=%d\nscale=%d\ndisc=%s\n", set.gl ? "gl" : "software",
             set.fullscreen, set.aspect != WS_43, set.scale, set.disc);
     fprintf(f, "aspect=%s\nhud_anchor=%s\n", ws_ids[set.aspect], set.hud_edges ? "edges" : "safe");
-    fprintf(f, "hd=%d\nhd_text=%s\nhd_shadow=%.2f\n", set.hd, set.hd_text, set.hd_shadow);
+    fprintf(f, "hd=%d\nhd_text=%s\nhd_shadow=%.2f\nhd_tex=%d\n", set.hd, set.hd_text, set.hd_shadow,
+            set.hd_tex);
     if (set.shared_mods[0])
         fprintf(f, "shared_mods=%s\n", set.shared_mods);
     fclose(f);
@@ -1593,7 +1601,7 @@ static void game_env(void)
 static void start_hd(int hd)
 {
 #ifdef _WIN32
-    char exe[LP_PATH + 16], ring[64], log[LP_PATH + 32], aspect[32], shadow[16];
+    char exe[LP_PATH + 16], ring[64], log[LP_PATH + 32], aspect[32], shadow[16], tex[LP_PATH + 16];
     const char *argv[22];
     int n = 0;
     LpProc *p;
@@ -1626,6 +1634,11 @@ static void start_hd(int hd)
     snprintf(shadow, sizeof(shadow), "%.2f", set.hd_shadow);
     argv[n++] = "--hd-shadow-offset";   /* the HD text's drop shadow offset, times the game's */
     argv[n++] = shadow;
+    snprintf(tex, sizeof(tex), "%s\\hd-tex", exe_dir);
+    if (set.hd_tex && lp_isdir(tex)) {
+        argv[n++] = "--hd-tex";     /* the HD texture pack, by pixel hash (the renderer's README) */
+        argv[n++] = tex;
+    }
     argv[n] = NULL;
     if (!(p = lp_spawn(argv, 0, 0, log)))
         return;
