@@ -69,6 +69,23 @@ typedef int (*RgGeomCollisionHandler)(RgGeomCollisionPair *pPair);
 static RgGeomCollisionHandler s_apJobFuncTbl[RG_GEOM_TYPE_COUNT][RG_GEOM_TYPE_COUNT];
 
 /*
+ * The handlers for a reversed pair (_PolyVsBall, _PolyVsRobot, _TrayVsBall,
+ * _TrayVsRob, _PillarVsBall, _PillarVsRob) are defined void and end by calling
+ * the handler for the swapped pair. RgGeomCollisionJob calls them through the
+ * int table above and uses the result (hit or not, the event flags): on the
+ * PS2 the result register still holds the inner handler's result. On the PC
+ * that held only while the compiler happened to leave it in %eax, so the PC
+ * build returns it.
+ */
+#ifdef XENO_PC
+#define RG_SWAPPED_HANDLER int
+#define RG_SWAPPED_RETURN return
+#else
+#define RG_SWAPPED_HANDLER void
+#define RG_SWAPPED_RETURN
+#endif
+
+/*
  * Collides two balls. When both may be pushed out, the balls are separated in
  * proportion to their weights. The contact point is reported to both callbacks.
  */
@@ -224,7 +241,7 @@ static int _BallVsPoly(RgGeomCollisionPair *pArg)
     return 1;
 }
 
-static void _PolyVsBall(RgGeomCollisionPair *pArg)
+static RG_SWAPPED_HANDLER _PolyVsBall(RgGeomCollisionPair *pArg)
 {
     RgGeomCollisionPair reordered;
     RgGeom *geom1;
@@ -240,7 +257,7 @@ static void _PolyVsBall(RgGeomCollisionPair *pArg)
     reordered.pGeom2 = geom1;
     reordered.callback1 = callback2;
     reordered.callback2 = callback1;
-    _BallVsPoly(&reordered);
+    RG_SWAPPED_RETURN _BallVsPoly(&reordered);
 }
 
 /*
@@ -299,7 +316,7 @@ static int _RobotVsPoly(RgGeomCollisionPair *pArg)
     return 1;
 }
 
-static void _PolyVsRobot(RgGeomCollisionPair *pArg)
+static RG_SWAPPED_HANDLER _PolyVsRobot(RgGeomCollisionPair *pArg)
 {
     RgGeomCollisionPair reordered;
     RgGeom *geom1;
@@ -315,7 +332,7 @@ static void _PolyVsRobot(RgGeomCollisionPair *pArg)
     reordered.pGeom2 = geom1;
     reordered.callback1 = callback2;
     reordered.callback2 = callback1;
-    _RobotVsPoly(&reordered);
+    RG_SWAPPED_RETURN _RobotVsPoly(&reordered);
 }
 
 /* Collides a ball with a tray, using the averaged normal when several hits occur. */
@@ -365,7 +382,7 @@ static int _BallVsTray(RgGeomCollisionPair *pArg)
     return 1;
 }
 
-static void _TrayVsBall(RgGeomCollisionPair *pArg)
+static RG_SWAPPED_HANDLER _TrayVsBall(RgGeomCollisionPair *pArg)
 {
     RgGeomCollisionPair reordered;
     RgGeom *geom1;
@@ -381,7 +398,7 @@ static void _TrayVsBall(RgGeomCollisionPair *pArg)
     reordered.pGeom2 = geom1;
     reordered.callback1 = callback2;
     reordered.callback2 = callback1;
-    _BallVsTray(&reordered);
+    RG_SWAPPED_RETURN _BallVsTray(&reordered);
 }
 
 /* Collides a ball with a pillar and reports the contact with a +Y hit normal. */
@@ -420,7 +437,7 @@ static int _BallVsPillar(RgGeomCollisionPair *pArg)
     return result;
 }
 
-static void _PillarVsBall(RgGeomCollisionPair *pArg)
+static RG_SWAPPED_HANDLER _PillarVsBall(RgGeomCollisionPair *pArg)
 {
     RgGeomCollisionPair reordered;
     RgGeom *geom1;
@@ -436,7 +453,7 @@ static void _PillarVsBall(RgGeomCollisionPair *pArg)
     reordered.pGeom2 = geom1;
     reordered.callback1 = callback2;
     reordered.callback2 = callback1;
-    _BallVsPillar(&reordered);
+    RG_SWAPPED_RETURN _BallVsPillar(&reordered);
 }
 
 /*
@@ -507,9 +524,9 @@ static int _RobVsTray(RgGeomCollisionPair *pArg)
 }
 
 /* Robot-versus-tray table entry: forwards to _TrayVsBall. */
-static void _TrayVsRob(RgGeomCollisionPair *pArg)
+static RG_SWAPPED_HANDLER _TrayVsRob(RgGeomCollisionPair *pArg)
 {
-    _TrayVsBall(pArg);
+    RG_SWAPPED_RETURN _TrayVsBall(pArg);
 }
 
 /*
@@ -563,7 +580,7 @@ static int _RobVsPillar(RgGeomCollisionPair *pArg)
     return 1;
 }
 
-static void _PillarVsRob(RgGeomCollisionPair *pArg)
+static RG_SWAPPED_HANDLER _PillarVsRob(RgGeomCollisionPair *pArg)
 {
     RgGeomCollisionPair reordered;
     RgGeom *geom1;
@@ -579,7 +596,7 @@ static void _PillarVsRob(RgGeomCollisionPair *pArg)
     reordered.pGeom2 = geom1;
     reordered.callback1 = callback2;
     reordered.callback2 = callback1;
-    _RobVsPillar(&reordered);
+    RG_SWAPPED_RETURN _RobVsPillar(&reordered);
 }
 
 /* Clears the geometry and callback fields of a collision pair. */
