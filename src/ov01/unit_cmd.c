@@ -1709,12 +1709,28 @@ int unitCmdTgtSet(BattleUnit *unit)
 }
 
 /*
+ * unitCmdTurn, unitCmdRec and unitCmdStat are defined void, yet
+ * unitCmdExec calls them through unitCmdTbl and counts a frame when the
+ * result is 0: on the PS2 the result register still holds what unitCmdNext
+ * (or, for a turn still in progress, unitCmdTurnSub) returned. On the PC that
+ * held only while the compiler happened to leave it in %eax, so the PC build
+ * returns it.
+ */
+#ifdef XENO_PC
+#define UNIT_CMD_TAIL_HANDLER int
+#define UNIT_CMD_TAIL_RETURN return
+#else
+#define UNIT_CMD_TAIL_HANDLER void
+#define UNIT_CMD_TAIL_RETURN
+#endif
+
+/*
  * Turns the unit toward its target. Move state 0 picks the target point: the
  * target unit for cmd[0] 15, a position-table entry for 16, otherwise the
  * average of the living units on the other side. unitCmdTurnSub then rotates
  * the unit, and the command ends when that turn is done.
  */
-void unitCmdTurn(BattleUnit *unit)
+UNIT_CMD_TAIL_HANDLER unitCmdTurn(BattleUnit *unit)
 {
     Actor *actor;
     Actor *w;
@@ -1736,8 +1752,12 @@ void unitCmdTurn(BattleUnit *unit)
     if (actor->moveState == 0) {
         if (cmd[0] == 15) {
             if (unit == w->targetUnit) {
+#ifdef XENO_PC
+                return unitCmdNext(unit);
+#else
                 unitCmdNext(unit);
                 return;
+#endif
             }
             m = w->targetUnit->actor;
             idx = 0;
@@ -1772,9 +1792,16 @@ void unitCmdTurn(BattleUnit *unit)
         actor->movePhaseTimer = 0;
         actor->moveState++;
     }
+#ifdef XENO_PC
+    if (unitCmdTurnSub(unit, 0) != 0) {
+        return unitCmdNext(unit);
+    }
+    return 0;
+#else
     if (unitCmdTurnSub(unit, 0) != 0) {
         unitCmdNext(unit);
     }
+#endif
 }
 
 extern void unitSetInterp(BattleUnit *unit);
@@ -3398,7 +3425,7 @@ typedef struct {
     int flag; /* +0x4 */
 } UnitCmdRecEntry;
 
-void unitCmdRec(BattleUnit *unit)
+UNIT_CMD_TAIL_HANDLER unitCmdRec(BattleUnit *unit)
 {
     Actor *actor;
     UnitCmdRecEntry *cmd;
@@ -3411,7 +3438,7 @@ void unitCmdRec(BattleUnit *unit)
         }
         actor->moveState++;
     }
-    unitCmdNext(unit);
+    UNIT_CMD_TAIL_RETURN unitCmdNext(unit);
 }
 
 /* Wakes the unit: plays motion 0x25 and its sound, then clears the dead flag and stands it once the motion ends. */
@@ -3433,7 +3460,7 @@ int unitCmdWake(BattleUnit *unit)
     return 0;
 }
 
-void unitCmdStat(BattleUnit *unit)
+UNIT_CMD_TAIL_HANDLER unitCmdStat(BattleUnit *unit)
 {
     Actor *actor;
     UnitCmdRecEntry *cmd;
@@ -3446,7 +3473,7 @@ void unitCmdStat(BattleUnit *unit)
         }
         actor->moveState++;
     }
-    unitCmdNext(unit);
+    UNIT_CMD_TAIL_RETURN unitCmdNext(unit);
 }
 
 /* Waits until the CD sync counter reaches the command's argument, then loads the unit's file data. */
