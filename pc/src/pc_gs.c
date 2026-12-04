@@ -1037,7 +1037,10 @@ static void trx_write(TrxState *t, const uint8_t *p, uint32_t bytes)
 /* Widescreen: a full-width image uploaded straight into the frame buffer (the
  * title picture, movie frames) is 4:3 content: squeeze the rectangle just
  * written by 3/4 about its centre, black (alpha 0) at the sides. */
-#define WS_SQUEEZE 0.75f
+extern float pc_ws_sq;          /* pc_ws.c: 1 / k, 0.75 at 16:9 */
+extern float pc_ws_k;
+extern int pc_ws_k43;
+#define WS_SQUEEZE pc_ws_sq
 static void ws_squeeze_rect(const TrxState *t)
 {
     static uint32_t row[2048];
@@ -1137,7 +1140,8 @@ typedef struct {
 extern int gstap_on;
 uint32_t pc_gs_vu1_tag;     /* device thread: the VU1 program kicking now (pc_scene_dev_mscal) */
 static void tap_entry(uint32_t tag);
-static void tap_prim(const GsCmd *cmd, int n, int squeezed);
+static void tap_prim(const GsCmd *cmd, int n, int squeezed, float sq, float shift, int pre_scx0, int pre_scx1);
+static void tap_anchor(uint32_t lo);
 static void tap_upload_begin(const TrxState *t, uint32_t expected, int ws);
 static void tap_upload_data(const uint8_t *p, uint32_t bytes);
 static void tap_copy(uint64_t bitbltbuf, uint64_t trxpos, uint64_t trxreg);
@@ -1192,19 +1196,19 @@ static uint8_t *arena;
 static uint64_t arena_w, arena_tail;    /* 8 KiB pages rendered to since the last drain */
 int gs_trace_draws;
 
-/* ---- widescreen (XENO_PC_WIDESCREEN=1) ----
+/* ---- widescreen (XENO_PC_WIDESCREEN=1, or any aspect: pc_ws.c) ----
  * The game keeps rendering into its 4:3 frame buffer; the camera widens the
- * horizontal field of view by 4/3 (xgl_camera.c), so the 3D arrives squeezed
- * (anamorphic) and the display stretches the buffer to 16:9.  2D drawn
- * straight to the frame buffer (VIF1 DIRECT and GIF DMA, not VU1 XGKICK) is
- * squeezed here by 3/4 about the centre, so after the stretch it keeps its 4:3
+ * horizontal field of view by k (4/3 at 16:9, xgl_camera.c), so the 3D arrives
+ * squeezed (anamorphic) and the display stretches the buffer to the screen.
+ * 2D drawn straight to the frame buffer (VIF1 DIRECT and GIF DMA, not VU1
+ * XGKICK) is squeezed here by 1/k about the centre, so after the stretch it keeps its 4:3
  * proportions, pillarboxed; so is a full-width image uploaded into the frame
  * buffer (ws_squeeze_rect).  Not squeezed: depth-tested primitives (3D drawn
  * through DIRECT, e.g. EE-projected effects), anything drawn into another buffer
  * (render-to-texture), untextured primitives spanning (nearly) the whole
  * width (fades, clears) and primitives that sample a frame buffer
  * (post-processing strips, screen copies). */
-int pc_widescreen;
+extern int pc_widescreen;       /* pc_ws.c */
 static int cur_path;                    /* GIF path of the data being parsed */
 extern int pc_scene_on;                 /* pc_scene.c: vertex kicks by path */
 extern volatile uint32_t pc_scene_kicks[4];
@@ -1235,8 +1239,33 @@ static int ws_is_frame_buffer(uint32_t page)
 static uint32_t ws_snap_bp, ws_snap_blocks;
 
 /* Squeezed 2D moved this many pixels right (the field radar: its corner of
- * the 16:9 screen), set by a marker in the stream (gs_write_reg, 0x7F). */
-static int ws_shift;
+ * the 16:9 screen), set by a marker in the stream (gs_write_reg, 0x7F): the
+ * old form (a pixel count) or an anchor tag (pc_ws.c): Left and Right 2D go to
+ * the sides of the HUD area, the rest stays centred. ws_anchor is the stack
+ * of tags; ws_rec_* what the last primitive got, for the scene capture. */
+static float ws_shift;
+static unsigned char ws_anchor[16];
+static int ws_anchor_n;
+static float ws_rec_sq = 1.0f, ws_rec_shift;
+extern float pc_ws_shift_for(int cls, float fb_w);
+
+static void ws_tag(uint32_t lo)
+{
+    unsigned int op = (lo >> 28) & 3, cls = (lo >> 24) & 15;
+
+    if (op == 0) {              /* push */
+        if (ws_anchor_n < (int)sizeof(ws_anchor))
+            ws_anchor[ws_anchor_n] = (unsigned char)cls;
+        ws_anchor_n++;
+    } else if (op == 1) {       /* pop */
+        if (ws_anchor_n > 0)
+            ws_anchor_n--;
+    }
+    if (op <= 1) {
+        cls = ws_anchor_n > 0 && ws_anchor_n <= (int)sizeof(ws_anchor) ? ws_anchor[ws_anchor_n - 1] : 0;
+        ws_shift = pc_ws_shift_for((int)cls, (float)((ws_fbw ? ws_fbw : 8) * 64));
+    }
+}
 
 static void ws_note_copy(uint64_t bitbltbuf, uint64_t trxreg)
 {
@@ -1383,7 +1412,8 @@ static int ws_squeeze_prim(GsCmd *cmd, int n)
      * bottom: not the menus' translucent help band (wider than the screen). */
     sq = WS_SQUEEZE;
     if (st->tme && st->abe && x0 < 0.0f && x1 > w && ys0 <= 0.0f && ys1 >= hs) {
-        float wp = x1 - x0, sw = WS_SQUEEZE * w + (wp - w) * 1.75f;
+        /* (1.75 at 16:9: (1 - sq) / (8/7 - 1), so it covers the screen from 8/7 of it on) */
+        float wp = x1 - x0, sw = WS_SQUEEZE * w + (wp - w) * (pc_ws_k43 ? 1.75f : (1.0f - WS_SQUEEZE) * 7.0f);
 
         sq = sw / wp;
         if (sq > 1.0f)
@@ -1394,6 +1424,7 @@ static int ws_squeeze_prim(GsCmd *cmd, int n)
     }
     for (k = 0; k < n; k++)
         cmd->v[k].x = cx + (cmd->v[k].x - cx) * sq;
+    ws_rec_sq = sq;
     /* The scissor too: 2D parked just off the 4:3 screen (x < 0: the save
      * and battle-results panels slide out to there) would otherwise land in
      * the side areas, which show the widened 3D. */
@@ -1401,13 +1432,16 @@ static int ws_squeeze_prim(GsCmd *cmd, int n)
         int s0 = (int)ceilf(cx + ((float)st->scx0 - cx) * WS_SQUEEZE);
         int s1 = (int)floorf(cx + ((float)st->scx1 + 1 - cx) * WS_SQUEEZE) - 1;
 
-        if (ws_shift) {
+        if (ws_shift != 0.0f) {
+            int is = (int)lrintf(ws_shift);
+
             for (k = 0; k < n; k++)
-                cmd->v[k].x += (float)ws_shift;
-            s0 += ws_shift;
-            s1 += ws_shift;
+                cmd->v[k].x += ws_shift;
+            s0 += is;
+            s1 += is;
             if (s1 > (int)w - 1)
                 s1 = (int)w - 1;
+            ws_rec_shift = ws_shift;
         }
         cmd->st.scx0 = s0 < 0 ? 0 : s0;
         cmd->st.scx1 = s1;
@@ -2115,7 +2149,7 @@ static void submit_draw(int type, const GsVertex *a, const GsVertex *b, const Gs
 {
     GsCmd *cmd = cmd_alloc();
     float y0 = a->y, y1 = a->y;
-    int n = type == 0 ? 1 : (type == 1 || type == 6) ? 2 : 3, k, squeezed = 0;
+    int n = type == 0 ? 1 : (type == 1 || type == 6) ? 2 : 3, k, squeezed = 0, pre_scx0, pre_scx1;
     const GsVertex *vs[3] = { a, b, c };
 
     {   /* debugging: XENO_PC_DEBUG_NOFADE drops full-screen untextured blended sprites */
@@ -2145,6 +2179,10 @@ static void submit_draw(int type, const GsVertex *a, const GsVertex *b, const Gs
         if (vs[k]->y < y0) y0 = vs[k]->y;
         if (vs[k]->y > y1) y1 = vs[k]->y;
     }
+    pre_scx0 = cmd->st.scx0;
+    pre_scx1 = cmd->st.scx1;
+    ws_rec_sq = 1.0f;
+    ws_rec_shift = 0.0f;
     if (pc_widescreen) {
         float x_before[3] = { cmd->v[0].x, cmd->v[1].x, cmd->v[2].x };
 
@@ -2160,7 +2198,7 @@ static void submit_draw(int type, const GsVertex *a, const GsVertex *b, const Gs
     if (cmd->ymin > cmd->ymax)
         return;     /* nothing visible: not submitted */
     if (gstap_on)
-        tap_prim(cmd, n, squeezed);
+        tap_prim(cmd, n, squeezed, ws_rec_sq, ws_rec_shift, pre_scx0, pre_scx1);
     if (gs_trace_draws > 0) {
         gs_trace_draws--;
         pc_log("draw p%d t%d ctx%d fbp %u fbw %u psm %x msk %08x | z %d/%d zbp %u zmsk %d | tme %d tfx %d abe %d (%u%u%u%u fix %u) ate %d atst %d aref %d afail %d date %d/%d fba %d tcc %d | "
@@ -2565,9 +2603,18 @@ void gs_write_reg(uint32_t reg, uint64_t v)
     case 0x52: r_trxreg = v; break;
     case 0x53: r_trxdir = v; trx_start(); break;
     case 0x54: trx_data((const uint8_t *)&v, 8); break;
-    case 0x7F:      /* NOP; the PC build's widescreen marker (game.c, the field radar) */
-        if (BITS(v, 32, 32) == 0x58574D4Bu)
-            ws_shift = (int)BITS(v, 0, 16);
+    case 0x7F:      /* NOP; the PC build's widescreen marker (pc_ws.c: anchor tags; before, a shift) */
+        if (BITS(v, 32, 32) == 0x58574D4Bu) {
+            uint32_t lo = (uint32_t)BITS(v, 0, 32);
+
+            if (lo & 0x80000000u) {
+                ws_tag(lo);
+                if (gstap_on)
+                    tap_anchor(lo);
+            } else if (pc_widescreen) {
+                ws_shift = (float)(int)BITS(v, 0, 16);
+            }
+        }
         break;
     case 0x61:      /* FINISH */
         *(volatile uint64_t *)(uintptr_t)0x12001000u |= 2;
@@ -3319,8 +3366,9 @@ __attribute__((constructor)) static void gs_init(void)
     }
     ctx[0].scissor = ctx[1].scissor = (2047ull << 16) | (2047ull << 48);
     {
-        const char *e = getenv("XENO_PC_WIDESCREEN");
-        pc_widescreen = e && *e && *e != '0';
+        extern void pc_ws_init(void);
+
+        pc_ws_init();           /* XENO_PC_WIDESCREEN, XENO_PC_HUD */
     }
 }
 

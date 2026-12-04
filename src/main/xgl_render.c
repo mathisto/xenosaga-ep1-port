@@ -1089,6 +1089,10 @@ static void xglRenderGlobalFade(void)
 
     alpha = (unsigned int)s_nGblFade >> 24;
     packet = xglPacketGetCurrent();
+#ifdef XENO_PC
+    /* widescreen anchors (pc_ws.c): the fades cover the whole screen */
+    pc_ws_packet(packet, PC_WS_TAG(PC_WS_OP_PUSH, PC_WS_STRETCH));
+#endif
     if (sRender.fade_callback != 0) {
         sRender.fade_callback(packet);
     }
@@ -1122,6 +1126,9 @@ static void xglRenderGlobalFade(void)
         sceVif1PkAddDirectDataN(packet, header, RENDER_FADE_QWORDS);
         sceVif1PkCloseDirectHLCode(packet);
     }
+#ifdef XENO_PC
+    pc_ws_packet(packet, PC_WS_TAG(PC_WS_OP_POP, PC_WS_STRETCH));
+#endif
 }
 
 void xglRenderClearOn(void)

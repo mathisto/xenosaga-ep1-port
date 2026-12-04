@@ -280,7 +280,15 @@ static void fb_make(FbFile *f, PcFbImg *im, int w, int h, int ws, uint32_t alpha
     im->hh = f->hh;
     im->alpha = alpha;
     im->serial = ++fb_serial;
-    dw = (ws && !fb_wide(f)) ? (int)(w * 0.75f + 0.5f) : w;
+    {   /* in widescreen a 4:3 picture keeps its shape (1/k of the width), and a wide one
+         * fills at most the screen's aspect (any aspect: pc_ws.c) */
+        extern float pc_ws_sq, pc_ws_aspect;
+        float pa = (float)f->hw / (float)f->hh, frac = !ws ? 1.0f : !fb_wide(f) ? pc_ws_sq : pa / pc_ws_aspect;
+
+        if (frac > 1.0f)
+            frac = 1.0f;
+        dw = frac == 0.75f ? (int)(w * 0.75f + 0.5f) : (int)(w * frac + 0.5f);
+    }
     im->x0 = (w - dw) / 2;
     im->x1 = im->x0 + dw;
     im->lo = calloc((size_t)w * h, 4);

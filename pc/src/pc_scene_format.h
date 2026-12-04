@@ -58,6 +58,16 @@
  *      (chain_tick). Upload data goes into the arena as SCN_ASSET_GSDATA,
  *      keyed by content. A version 3 stream reads as version 4 with no GS
  *      section.
+ *   5  widescreen (research 35): ScnTickHeader.pad3[0..1] become ws_aspect
+ *      (the aspect the 512 x 448 frame stands for: 4/3, or the widescreen
+ *      aspect XENO_PC_WIDESCREEN chose) and tick_flags (SCN_TICK_*).
+ *      ScnGsState grows from 176 to 192 bytes, appending ws_sq and ws_shift
+ *      (the widescreen squeeze the GS applied to the primitives that follow)
+ *      and pre_scx0, pre_scx1 (their scissor before it), so a reader can
+ *      place 2D itself. A new record, SCN_GS_ANCHOR, carries the game's
+ *      placement tags in GS order. A version 4 stream reads as version 5
+ *      with ws_aspect 0 (16:9 when SCN_WRITER_WIDESCREEN is set, else 4:3),
+ *      no anchors and ws_sq 0 (unknown).
  */
 #ifndef PC_SCENE_FORMAT_H
 #define PC_SCENE_FORMAT_H
@@ -65,14 +75,15 @@
 #include <stdint.h>
 
 #define SCN_MAGIC "XSCNRNG1"
-#define SCN_VERSION 4
+#define SCN_VERSION 5
 
 enum {                          /* ScnRingHeader.writer_flags, ScnTickHeader.flags */
     SCN_WRITER_LOCKSTEP = 1,    /* the writer waits for the reader (see above) */
     SCN_WRITER_DETERMINISTIC = 2,   /* the game runs in deterministic test mode */
     SCN_WRITER_STABLE_IDS = 4,  /* v3: instance_id and draw_id are build-independent (see ScnInstance);
                                    without it they hash host addresses and hold within one build only */
-    SCN_WRITER_WIDESCREEN = 8   /* v4: XENO_PC_WIDESCREEN: the camera's frustum is 4/3 wider, so the
+    SCN_WRITER_WIDESCREEN = 8   /* v4: XENO_PC_WIDESCREEN: the camera's frustum is k = 4/3 wider (v5: any
+                                   k, ScnTickHeader.ws_aspect = k x 4/3), so the
                                    projection squeezes a 16:9 view into the 512-pixel frame, and the GS
                                    squeezes most 2D to match (ScnGsState SCN_GSF_SQUEEZED) */
 };
@@ -183,8 +194,17 @@ typedef struct ScnTickHeader {
                                            VU1 1004; other reflecting materials use identity */
     /* v4 */
     uint32_t gs_bytes, off_gs;          /* +208 the GS section: ScnGsSegment records, gs_bytes in all */
-    uint32_t pad3[10];
-} ScnTickHeader;                /* v3, v4: 256 bytes */
+    /* v5 */
+    float ws_aspect;                    /* +216 the aspect the 512 x 448 frame stands for (4/3 unless
+                                           widescreen; 0 in older streams) */
+    uint32_t tick_flags;                /* +220 SCN_TICK_* */
+    uint32_t pad3[8];
+} ScnTickHeader;                /* v3, v4, v5: 256 bytes */
+
+enum {                          /* ScnTickHeader.tick_flags (v5) */
+    SCN_TICK_EVENT = 1          /* an event scene plays (GAME_MODE_CF_EVENT): a reader may cap the
+                                   width it shows (research 35, events past 16:9) */
+};
 
 typedef struct ScnView {
     uint32_t viewport;          /* 0 main, 1..3 sub-windows */
@@ -347,7 +367,8 @@ enum {                          /* ScnGsRec.kind */
     SCN_GS_CLUT = 5,            /* ScnGsClut: a CLUT load (TEX0 or TEX2 write with CLD) */
     SCN_GS_MODEL = 6,           /* ScnGsModel: nml model programs drew here */
     SCN_GS_DISPLAY = 7,         /* ScnGsDisplay: the display registers at a vsync readout */
-    SCN_GS_RESET = 8            /* GIF reset (no payload) */
+    SCN_GS_RESET = 8,           /* GIF reset (no payload) */
+    SCN_GS_ANCHOR = 9           /* v5, ScnGsAnchor: a placement tag of the game's (pc/src/pc_ws.c) */
 };
 
 typedef struct ScnGsSegment {
@@ -391,7 +412,12 @@ typedef struct ScnGsState {     /* the GS's DrawState for the primitives that fo
     int32_t scx0, scx1, scy0, scy1;     /* SCISSOR (after any widescreen narrowing) */
     uint32_t prim;              /* the PRIM bits in force (for reference) */
     uint64_t tex0;              /* TEX0 as written (the CLUT and texture fields above come from it) */
-} ScnGsState;                   /* 176 bytes */
+    /* v5: the widescreen squeeze of the primitives that follow: the GS drew x = cx + (x0 - cx) ws_sq
+       + ws_shift with cx = fbw x 32, x0 being the game's own coordinate (ws_sq 0: unknown, v4) */
+    float ws_sq;
+    float ws_shift;
+    int32_t pre_scx0, pre_scx1;         /* SCISSOR x before the squeeze */
+} ScnGsState;                   /* v5: 192 bytes (v4: 176) */
 
 typedef struct ScnGsVertex {
     float x, y;                 /* window coordinates, pixels (12.4 GS units / 16, XYOFFSET removed) */
@@ -433,6 +459,34 @@ typedef struct ScnGsModel {
     uint32_t fbp, fbw, fpsm, zbp;   /* FRAME and ZBUF of the last of them */
     int32_t scx0, scx1, scy0, scy1;
 } ScnGsModel;                   /* 48 bytes */
+
+/* v5: placement tags (research 35). The game brackets 2D whose place on a wide screen it
+ * knows with a push and a pop (GS NOP writes, pc/src/pc_ws.c); a reader keeps a stack per
+ * segment. Untagged primitives keep the GS's own placement (SCN_ANCHOR_DEFAULT). */
+enum {                          /* ScnGsAnchor.cls */
+    SCN_ANCHOR_DEFAULT = 0,     /* the GS's verdict: squeezed 2D centered, the rest as the 3D */
+    SCN_ANCHOR_CENTER = 1,      /* the 4:3 shape, centered */
+    SCN_ANCHOR_LEFT = 2,        /* the 4:3 shape at its distance from the HUD area's left edge */
+    SCN_ANCHOR_RIGHT = 3,       /* ... from its right edge */
+    SCN_ANCHOR_STRETCH = 4,     /* the 4:3 frame stretched over the whole width (fades, tints) */
+    SCN_ANCHOR_FRAME = 5,       /* screen copies and passes: the whole frame, copies included */
+    SCN_ANCHOR_WORLD = 6,       /* placed by the 3D projection (particles, shadows) */
+    SCN_ANCHOR_FOLLOW = 7       /* 2D around a projected point (placed by the game: as Default) */
+};
+enum {                          /* ScnGsAnchor.op */
+    SCN_ANCHOR_PUSH = 0,
+    SCN_ANCHOR_POP = 1,
+    SCN_ANCHOR_FRAMEMODE = 2    /* cls is a SCN_FRAME_* for the frame being drawn */
+};
+enum {
+    SCN_FRAME_FULL = 0,         /* the whole width */
+    SCN_FRAME_PILLARBOX = 1     /* a 4:3-only screen: black outside the 4:3 middle */
+};
+typedef struct ScnGsAnchor {
+    ScnGsRec r;
+    uint32_t op, cls;
+    uint32_t param, pad;        /* reserved, 0 */
+} ScnGsAnchor;                  /* 24 bytes */
 
 typedef struct ScnGsDisplay {
     ScnGsRec r;

@@ -48,7 +48,8 @@ _Static_assert(sizeof(ScnTickHeader) == 256, "tick header");
 _Static_assert(sizeof(ScnProReal) == 480, "proreal");
 _Static_assert(sizeof(ScnGsSegment) == 32, "gs segment");
 _Static_assert(sizeof(ScnGsRec) == 8, "gs record");
-_Static_assert(sizeof(ScnGsState) == 176, "gs state");
+_Static_assert(sizeof(ScnGsState) == 192, "gs state");
+_Static_assert(sizeof(ScnGsAnchor) == 24, "gs anchor");
 _Static_assert(sizeof(ScnGsVertex) == 32, "gs vertex");
 _Static_assert(sizeof(ScnGsPrim) == 16, "gs prim");
 _Static_assert(sizeof(ScnGsUpload) == 56, "gs upload");
@@ -1365,7 +1366,15 @@ void pc_scene_flush(int end, const void *packet)
         th->t_flush_begin_ns = flush_begin_ns;
         th->t_flush_end_ns = t0;
         th->delta_base_seq = prev_base_seq;
-        th->flags = writer_flags;
+        {   /* v5 */
+            extern float pc_ws_aspect;  /* pc_ws.c */
+            extern int pc_ws_event;     /* game.c */
+            extern int pc_widescreen;   /* pc_gs.c: read after pc_scene_init, so per tick here */
+
+            th->flags = writer_flags | (pc_widescreen ? SCN_WRITER_WIDESCREEN : 0);
+            th->ws_aspect = pc_ws_aspect;
+            th->tick_flags = pc_ws_event ? SCN_TICK_EVENT : 0;
+        }
         if (draws_dropped)
             pc_log("scene capture: tick %u dropped %u draws (more than %d)", cur_tick, draws_dropped, MAX_DRAWS);
 

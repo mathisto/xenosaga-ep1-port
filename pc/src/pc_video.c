@@ -96,9 +96,11 @@ void gsgl_present_draw(double aspect);
 int pc_timing_log_on(void);
 static int glpresent;                   /* the window shows the GPU GS's frames itself */
 void gs_ws_note_display(uint32_t fbp_pages, uint32_t fbw, uint32_t height);
-/* logical output size: 4:3 (640x480) or 16:9 (854x480); SDL letterboxes a
- * window of another shape */
-#define OUT_W (pc_widescreen ? 854 : 640)
+/* logical output size: 4:3 (640x480), 16:9 (854x480) or any widescreen
+ * aspect (pc_ws.c) at 480 lines; SDL letterboxes a window of another shape */
+extern float pc_ws_aspect;
+extern int pc_ws_k43;
+#define OUT_W (!pc_widescreen ? 640 : pc_ws_k43 ? 854 : (int)(480.0f * pc_ws_aspect + 0.5f))
 #define OUT_H 480
 
 /* pad state shared with scePadRead (game threads) */

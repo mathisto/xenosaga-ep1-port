@@ -172,6 +172,10 @@ static void DrawImage(void *framebuffer)
     XglPacket *packet;
 
     packet = xglPacketGetCurrent();
+#ifdef XENO_PC
+    /* a 4:3 picture: black at the sides of a wide screen (research 35) */
+    pc_ws_packet(packet, PC_WS_TAG(PC_WS_OP_FRAMEMODE, 1));
+#endif
     TestEnv_0_00369CC0[4] = ((u64)sRender.buffer_select << 0x25) | ((u64)0x8000 << 0x24);
     sceVif1PkCnt(packet, 0);
     sceVif1PkAddDataN(packet, TestEnv_0_00369CC0, 0x18);
@@ -228,10 +232,16 @@ static int copyframe(void)
     scratch[17] = 83;
     scratch[18] = 0;
     scratch[19] = 63;
+#ifdef XENO_PC
+    pc_ws_packet(packet, PC_WS_TAG(PC_WS_OP_PUSH, PC_WS_FRAME));    /* a screen copy: all of it */
+#endif
     sceVif1PkCnt(packet, 0);
     sceVif1PkOpenDirectHLCode(packet, 0);
     sceVif1PkAddDirectDataN(packet, scratch, 10);
     sceVif1PkCloseDirectHLCode(packet);
+#ifdef XENO_PC
+    pc_ws_packet(packet, PC_WS_TAG(PC_WS_OP_POP, PC_WS_FRAME));
+#endif
 }
 
 static void redraw_frame(void *framebuffer) {
