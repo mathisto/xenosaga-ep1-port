@@ -9,7 +9,10 @@
  *  - closing the HD window asks the game to quit, the same way its own
  *    "Quit Game" does (pc_quit_begin: after any save being written);
  *  - a playing movie or the Event Theatre screen is copied here at every
- *    present, so the HD window shows it full size.
+ *    present, so the HD window shows it full size;
+ *  - if the renderer never opens the link (30 s) or its process ends, the
+ *    link is lost: the game shows its own window again (pc_video.c), so a
+ *    renderer that fails never leaves the game running unseen.
  * Windows only (the HD renderer is D3D12); elsewhere nothing here runs.
  */
 #include "pc_platform.h"
@@ -25,9 +28,21 @@ void pc_quit_begin(const char *why);   /* pc_video.c */
 static HdLink *hl;
 static uint8_t *pic;
 static unsigned int pic_serial = ~0u;
+static volatile int lost;
+
+static void lose(const char *why)
+{
+    memset((void *)hl->keys, 0, sizeof(hl->keys));  /* none stays held */
+    lost = 1;
+    pc_log("HD window link: %s; the game shows its own window", why);
+}
 
 static void *watch(void *arg)
 {
+    DWORD t0 = GetTickCount();
+    HANDLE rp = NULL;
+    uint32_t seen = 0;
+
     (void)arg;
     for (;;) {
         Sleep(50);
@@ -35,8 +50,23 @@ static void *watch(void *arg)
             pc_quit_begin("HD window closed");
             return NULL;
         }
+        if (lost)
+            continue;
+        if (hl->renderer_pid && hl->renderer_pid != seen) {
+            seen = hl->renderer_pid;
+            if (rp)
+                CloseHandle(rp);
+            if (!(rp = OpenProcess(SYNCHRONIZE, FALSE, seen)))
+                lose("the HD renderer is not running");
+        } else if (rp && WaitForSingleObject(rp, 0) == WAIT_OBJECT_0) {
+            lose("the HD renderer exited");
+        } else if (!seen && GetTickCount() - t0 > 30000) {
+            lose("the HD renderer did not open the link in 30 s");
+        }
     }
 }
+
+int pc_hdlink_lost(void) { return lost; }
 
 static void at_exit(void)
 {
@@ -144,6 +174,7 @@ void pc_hdlink_frame(void)
 #else
 int pc_hdlink_init(void) { return 0; }
 int pc_hdlink_on(void) { return 0; }
+int pc_hdlink_lost(void) { return 0; }
 void pc_hdlink_keys(uint8_t *keys, int n) { (void)keys; (void)n; }
 void pc_hdlink_state(int state) { (void)state; }
 void pc_hdlink_frame(void) {}

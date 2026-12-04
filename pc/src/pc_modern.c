@@ -206,6 +206,19 @@ int pc_autosave_write(const void *data, int size)
     int r;
 
     pc_saves_writing++;
+    {
+        /* test runs: XENO_PC_TEST_QUIT_IN_SAVE=<ms> asks to quit as the autosave
+         * starts and keeps it open that long; the game must still finish it */
+        const char *t = getenv("XENO_PC_TEST_QUIT_IN_SAVE");
+
+        if (t && atoi(t) > 0) {
+            void pc_quit_begin(const char *why);  /* pc_video.c */
+
+            pc_quit_begin("test: quit while an autosave is written");
+            for (int ms = atoi(t); ms > 0; ms -= 100)
+                usleep(100000);
+        }
+    }
     r = autosave_write(data, size);
     pc_saves_writing--;
     return r;

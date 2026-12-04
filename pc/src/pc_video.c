@@ -41,6 +41,7 @@ int pc_hdlink_on(void);
 void pc_hdlink_keys(uint8_t *keys, int n);
 void pc_hdlink_state(int state);
 void pc_hdlink_frame(void);
+int pc_hdlink_lost(void);
 void pc_quit_begin(const char *why);
 static int hd_hidden;
 #include <pthread.h>
@@ -806,6 +807,11 @@ void pc_video_present(void)
         exit(0);
     }
     pc_hdlink_frame();
+    if (hd_hidden && win && pc_hdlink_lost()) {  /* the HD window is gone: show ours */
+        SDL_ShowWindow(win);
+        SDL_RaiseWindow(win);
+        hd_hidden = 0;
+    }
     if (exit_frame < 0)         /* XENO_PC_EXIT_FRAME=<n>: test runs end after frame n */
         exit_frame = getenv("XENO_PC_EXIT_FRAME") ? atoi(getenv("XENO_PC_EXIT_FRAME")) : 0;
     if (exit_frame > 0 && frame_no >= (unsigned int)exit_frame) {
