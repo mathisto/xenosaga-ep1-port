@@ -1249,6 +1249,17 @@ static int ws_anchor_n;
 static float ws_rec_sq = 1.0f, ws_rec_shift;
 extern float pc_ws_shift_for(int cls, float fb_w);
 
+/* The tag on top of the stack is Center, Left or Right: 2D by the game's word. */
+static int ws_tagged_2d(void)
+{
+    unsigned int cls;
+
+    if (ws_anchor_n <= 0 || ws_anchor_n > (int)sizeof(ws_anchor))
+        return 0;
+    cls = ws_anchor[ws_anchor_n - 1];
+    return cls >= 1 && cls <= 3;     /* Center, Left, Right (PC_WS_*, pc_prelude.h) */
+}
+
 static void ws_tag(uint32_t lo)
 {
     unsigned int op = (lo >> 28) & 3, cls = (lo >> 24) & 15;
@@ -1299,7 +1310,10 @@ static int ws_squeeze_prim(GsCmd *cmd, int n)
 
     if (cur_path == 1 || !ws_fbw || st->fbw != ws_fbw || !ws_is_frame_buffer(st->fbp / 32))
         return 0;
-    if (st->zte && st->ztst >= 2) {     /* depth-tested against the scene: 3D (EE-projected effects) */
+    if (ws_tagged_2d()) {
+        /* the game says this is 2D (a Center, Left or Right tag): squeeze it
+         * whatever its depth. OV12's painter draws its 2D at Z 0x40000. */
+    } else if (st->zte && st->ztst >= 2) {     /* depth-tested against the scene: 3D (EE-projected effects) */
         /* ... unless every vertex sits at the top of the Z range: dialogue
          * and menu windows and their glyphs are drawn at Z = 0xFFFFFF /
          * 0xFFFFFE (24-bit) under GREATER, 2D over everything (the text ran

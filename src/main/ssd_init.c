@@ -396,6 +396,11 @@ int RssdGetCallCompletedCode(void)
     return (RssdWork.flags >> RSSD_FLAG_CALL_PENDING_SHIFT) & 1;
 }
 
+#ifdef XENO_PC
+#define SSD_ERROR_POLL_LIMIT 16
+static int ssdErrorPolls;
+#endif
+
 /* Returns the status of the last call, negative while it is pending or after an error reply. Stores the reply value in *value when value is given. */
 int SsdGetResultValue(int *value)
 {
@@ -409,8 +414,25 @@ int SsdGetResultValue(int *value)
             *value = RssdWork.response.value;
     } else {
         result = -3;
+#ifdef XENO_PC
+        /* An error reply does not change while the caller polls, and every
+         * caller polls until the result is not negative, so on the PS2 a bad
+         * command (a missing file, say) hangs the game. Give up after a few
+         * error replies: report the call as completed without a value, so the
+         * caller keeps its "no handle" default. */
+        if (++ssdErrorPolls > SSD_ERROR_POLL_LIMIT) {
+            printf("ssd: error reply %d polled %d times; giving up on this call\n",
+                   RssdWork.response.error_code, SSD_ERROR_POLL_LIMIT);
+            ssdErrorPolls = 0;
+            return 1;
+        }
+#endif
         printf(rssdGetResultErrorMessage);
     }
+#ifdef XENO_PC
+    if (result != -3)
+        ssdErrorPolls = 0;
+#endif
     return result;
 }
 
@@ -428,7 +450,20 @@ int SsdGetResultParam(RssdRpcResponse *out)
         result = (flags & RSSD_FLAG_SUCCESS) == 0;
     } else {
         result = -3;
+#ifdef XENO_PC
+        /* the same bound as SsdGetResultValue */
+        if (++ssdErrorPolls > SSD_ERROR_POLL_LIMIT) {
+            printf("ssd: error reply %d polled %d times; giving up on this call\n",
+                   RssdWork.response.error_code, SSD_ERROR_POLL_LIMIT);
+            ssdErrorPolls = 0;
+            return 1;
+        }
+#endif
     }
+#ifdef XENO_PC
+    if (result != -3)
+        ssdErrorPolls = 0;
+#endif
     return result;
 }
 

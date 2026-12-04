@@ -231,10 +231,24 @@ extern void MenuSystemMenuMain(void);
 extern void xmodMenuReset(void);
 extern void xmodMenuFrame(void);
 #endif
+#ifdef XENO_PC
+/* The retail table holds the PS2 addresses of the help lines inside
+ * MenuSystemOptionHelpText (main:0x004c9328); on PC they point into the
+ * same string block at the same offsets. */
+#define MENU_SYSTEM_HELP_LINE(offset) ((char *)MenuSystemOptionHelpText + (offset))
+const MenuSystemMessageStorage messageTexts = {
+    .table = {{MENU_SYSTEM_HELP_LINE(0x10), MENU_SYSTEM_HELP_LINE(0x58),
+               MENU_SYSTEM_HELP_LINE(0x80), MENU_SYSTEM_HELP_LINE(0xa8),
+               MENU_SYSTEM_HELP_LINE(0xd0), MENU_SYSTEM_HELP_LINE(0x100),
+               MENU_SYSTEM_HELP_LINE(0x138)}}
+};
+#undef MENU_SYSTEM_HELP_LINE
+#else
 const MenuSystemMessageStorage messageTexts = {
     .words = {0x004C9338, 0x004C9380, 0x004C93A8, 0x004C93D0,
               0x004C93F8, 0x004C9428, 0x004C9460, 0}
 };
+#endif
 
 const char monitorSettingsText[24] = "Monitor Settings";
 

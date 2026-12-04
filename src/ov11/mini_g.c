@@ -312,7 +312,12 @@ extern const char viewerTitleFontControl[];
 extern const char viewerInfoFontControl[];
 static int mode_123;
 static int pic_124;
+#ifdef XENO_PC
+extern const char casinoUmnModeText[];
+static const char *MUSICLIST_125[1];
+#else
 static int MUSICLIST_125[1];
+#endif
 static int oldreq_126;
 extern const char miniSlotSedPath[];
 extern const char miniSlotSwdPath[];
@@ -346,6 +351,13 @@ static void MakeSprite(const struct SpriteTex *tex, const struct SpriteRect *pos
     u64 vt;
     u64 vb;
 
+#ifdef XENO_PC
+    /* The casino draws its 2D at Z 0x80 (boxes at Z 1) under a depth test,
+     * which the widescreen squeeze takes for projected 3D and leaves
+     * stretched. Tag each primitive as centered 2D so it keeps its 4:3
+     * shape (research 80). */
+    pc_ws_packet(Pkt, PC_WS_TAG(PC_WS_OP_PUSH, PC_WS_CENTER));
+#endif
     sceVif1PkCnt(Pkt, 0);
     sceVif1PkOpenDirectCode(Pkt, 0);
     sceVif1PkOpenGifTag(Pkt, tex_tag.quad);
@@ -383,6 +395,9 @@ static void MakeSprite(const struct SpriteTex *tex, const struct SpriteRect *pos
     sceVif1PkAddGsData(Pkt, (((pos->x + pos->w) << 4) + CASINO_GS_ORIGIN_X) | ((u64)(((pos->y + pos->h) << 4) + CASINO_GS_ORIGIN_Y) << 16) | z);
     sceVif1PkCloseGifTag(Pkt);
     sceVif1PkCloseDirectCode(Pkt);
+#ifdef XENO_PC
+    pc_ws_packet(Pkt, PC_WS_TAG(PC_WS_OP_POP, PC_WS_CENTER));
+#endif
 }
 
 
@@ -593,6 +608,9 @@ static void DrawNonTextureBox(XglPacket *packet, int x, int y, int width, int he
     u64 high;
 
     MakeBoxPos(x, y, width, height);
+#ifdef XENO_PC
+    pc_ws_packet(packet, PC_WS_TAG(PC_WS_OP_PUSH, PC_WS_CENTER));    /* see MakeSprite */
+#endif
     sceVif1PkCnt(packet, 0);
     sceVif1PkOpenDirectCode(packet, 0);
     sceVif1PkOpenGifTag(packet, tag.quad);
@@ -611,6 +629,9 @@ static void DrawNonTextureBox(XglPacket *packet, int x, int y, int width, int he
     } while (--count >= 0);
     sceVif1PkCloseGifTag(packet);
     sceVif1PkCloseDirectCode(packet);
+#ifdef XENO_PC
+    pc_ws_packet(packet, PC_WS_TAG(PC_WS_OP_POP, PC_WS_CENTER));
+#endif
 }
 
 /* Accessors for the settings in CASINO.res (loaded by RES_Load): debug flag,
@@ -5442,7 +5463,13 @@ static int init_121 = 0;
 
 static int mode_123 = 0;
 
+#ifdef XENO_PC
+/* The retail table holds the PS2 address of casinoUmnModeText (0x00a0c658,
+ * "Umnmode"): the casino plays data\sound\smd\Umnmode.SMD, the U.M.N. track. */
+static const char *MUSICLIST_125[1] = { casinoUmnModeText };
+#else
 static int MUSICLIST_125[1] = { 0x00a0c658U };
+#endif
 
 static int oldreq_126 = -1;
 
