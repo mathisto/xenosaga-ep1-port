@@ -21,7 +21,9 @@
  * (XENO_PC_SCENE_CAPTURE) at it. Its window is then the one window: the
  * game's own stays hidden (XENO_PC_HD_WINDOW, pc/src/pc_hdlink.c).
  * launcher.ini's hd_text= (a, b, c1, c2 or c3; default c1) is the text style
- * it starts with; F4 in the HD window cycles them.
+ * it starts with; F4 in the HD window cycles them. hd_shadow= (0 to 2, default
+ * 1) scales the HD text's drop shadow offset: 1 is the game's +2,+3 pixels,
+ * which shows more shadow beside the thinner HD letters.
  *
  * Shared conversions: launcher.ini's shared_mods=<another install's mods
  * folder> (relative to the launcher's folder, or absolute) is used read-only
@@ -55,6 +57,7 @@ typedef struct Settings {
     int gl, fullscreen, widescreen, scale, hd;
     char disc[LP_PATH], shared_mods[LP_PATH];
     char hd_text[8];            /* the HD window's starting text style: a, b, c1, c2 or c3 */
+    double hd_shadow;           /* the HD text's drop shadow offset, times the game's (0 to 2) */
 } Settings;
 
 static Settings set;
@@ -74,6 +77,7 @@ static void load_settings(void)
     set.disc[0] = 0;
     set.shared_mods[0] = 0;
     snprintf(set.hd_text, sizeof(set.hd_text), "c1");
+    set.hd_shadow = 1.0;
     if (!f)
         return;
     while (fgets(line, sizeof(line), f)) {
@@ -104,6 +108,13 @@ static void load_settings(void)
         else if (!strcmp(line, "hd_text") && (!strcmp(v, "a") || !strcmp(v, "b") || !strcmp(v, "c1") ||
                                               !strcmp(v, "c2") || !strcmp(v, "c3")))
             snprintf(set.hd_text, sizeof(set.hd_text), "%s", v);
+        else if (!strcmp(line, "hd_shadow")) {
+            char *end;
+            double d = strtod(v, &end);
+
+            if (end != v && d >= 0.0 && d <= 2.0)
+                set.hd_shadow = d;
+        }
     }
     fclose(f);
 }
@@ -163,7 +174,7 @@ static void save_settings(void)
         return;
     fprintf(f, "renderer=%s\nfullscreen=%d\nwidescreen=%d\nscale=%d\ndisc=%s\n", set.gl ? "gl" : "software",
             set.fullscreen, set.widescreen, set.scale, set.disc);
-    fprintf(f, "hd=%d\nhd_text=%s\n", set.hd, set.hd_text);
+    fprintf(f, "hd=%d\nhd_text=%s\nhd_shadow=%.2f\n", set.hd, set.hd_text, set.hd_shadow);
     if (set.shared_mods[0])
         fprintf(f, "shared_mods=%s\n", set.shared_mods);
     fclose(f);
@@ -1496,8 +1507,8 @@ static void game_env(void)
 static void start_hd(int hd)
 {
 #ifdef _WIN32
-    char exe[LP_PATH + 16], ring[64], log[LP_PATH + 32], aspect[8];
-    const char *argv[16];
+    char exe[LP_PATH + 16], ring[64], log[LP_PATH + 32], aspect[8], shadow[16];
+    const char *argv[18];
     int n = 0;
     LpProc *p;
 
@@ -1522,6 +1533,9 @@ static void start_hd(int hd)
     argv[n++] = "--primary";    /* the one window: it takes the focus and the keyboard */
     argv[n++] = "--hd-style";   /* the text style it starts with (F4 cycles them) */
     argv[n++] = set.hd_text;
+    snprintf(shadow, sizeof(shadow), "%.2f", set.hd_shadow);
+    argv[n++] = "--hd-shadow-offset";   /* the HD text's drop shadow offset, times the game's */
+    argv[n++] = shadow;
     argv[n] = NULL;
     if (!(p = lp_spawn(argv, 0, 0, log)))
         return;
