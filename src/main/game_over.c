@@ -494,15 +494,21 @@ void Intermission(int chapter)
  * battle survives. Returns the chosen GAME_OVER_CHOICE_* row.
  */
 #define GAME_OVER_CHOICE_COUNT 4
-#define GAME_OVER_CHOICE_X 236
+#define GAME_OVER_CHOICE_CENTER_X 256    /* the 512-wide screen's middle */
 #define GAME_OVER_CHOICE_Y 300
 #define GAME_OVER_CHOICE_ROW 22
+/* Advance of one character in pcTextStyle, measured from the drawn rows
+ * ("Retry Battle", "Return to Title Screen": 8.0 pixels each). Each row is
+ * centered on the screen, as the title screen's menu is. */
+#define GAME_OVER_CHOICE_CHAR_W 8
+#define GAME_OVER_CHOICE_CURSOR_GAP 16
 
 static const char *const gameOverChoiceText[GAME_OVER_CHOICE_COUNT] = {
     "Retry Battle", "Open Menu", "Load Save", "Return to Title Screen",
 };
 
 extern void xglFontPrintDirect(const char *text);
+extern unsigned int strlen(const char *text);
 extern void xglFontFlush(void);
 
 /* The movie caption style with narrow characters (as the Event Theatre list
@@ -559,17 +565,22 @@ int GameOverChoice(void)
                 choice = (choice + 1) % GAME_OVER_CHOICE_COUNT;
                 xglSoundEffectNormalDirect(SE_CURSOR);
             }
-            for (i = 0; i < GAME_OVER_CHOICE_COUNT; i++) {
-                int y = GAME_OVER_CHOICE_Y + i * GAME_OVER_CHOICE_ROW;
-                int color = i == choice ? 0xFFE070 : 0xC0C0C0;
-
-                if (i == choice)
-                    pcText(GAME_OVER_CHOICE_X - 16, y, color, ">");
-                pcText(GAME_OVER_CHOICE_X, y, color, gameOverChoiceText[i]);
-            }
+            /* Decide before queueing this frame's rows: text left in the
+             * font queue on leaving was flushed later by the battle's own
+             * draw, over the retried battle and clipped by its state. */
             if (pressed & (PAD_CIRCLE | PAD_START)) {
                 xglSoundEffectNormalDirect(GAME_OVER_SE_DECIDE);
                 break;
+            }
+            for (i = 0; i < GAME_OVER_CHOICE_COUNT; i++) {
+                int y = GAME_OVER_CHOICE_Y + i * GAME_OVER_CHOICE_ROW;
+                int color = i == choice ? 0xFFE070 : 0xC0C0C0;
+                int x = GAME_OVER_CHOICE_CENTER_X -
+                        (int)strlen(gameOverChoiceText[i]) * GAME_OVER_CHOICE_CHAR_W / 2;
+
+                if (i == choice)
+                    pcText(x - GAME_OVER_CHOICE_CURSOR_GAP, y, color, ">");
+                pcText(x, y, color, gameOverChoiceText[i]);
             }
         }
         xglSoundStreamMain();
