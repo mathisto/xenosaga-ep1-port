@@ -1,0 +1,36 @@
+{
+  "name": "autosave-load",
+  "order": 22,
+  "needs": "save-make",
+  "about": "The PC autosave: title, Continue, the Autosaves device, the newest autosave, Yes, done.",
+  "deterministic": true,
+  "exit_frame": 3200,
+  "autopad": "1200:UP/4,1260:UP/4,1320:DOWN/4,1400:CIRCLE",
+  "control": [
+    "@1520 DOWN",
+    "@1580 DOWN",
+    "@1660 CIRCLE",
+    "@1800 CIRCLE",
+    "@1940 CIRCLE",
+    "@2100 CIRCLE",
+    "@2400 LSUP/40",
+    "@2600 START",
+    "@2720 START"
+  ],
+  "game_shot_every": 30,
+  "marks": {
+    "1500": "load devices",
+    "1640": "autosaves chosen",
+    "1760": "autosave slots",
+    "1900": "autosave question",
+    "2040": "autosave loaded",
+    "2350": "field after autosave load",
+    "2660": "pause after autosave load",
+    "3100": "field later"
+  },
+  "checks": {
+    "log_has": [
+      "autosaves: "
+    ]
+  }
+}

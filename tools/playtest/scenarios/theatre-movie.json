@@ -1,0 +1,28 @@
+{
+  "name": "theatre-movie",
+  "order": 40,
+  "about": "The Event Theatre from the title, then a pre-rendered scene (\"The Start-up Test\", 1001_1, 50 s) played from the launcher's converted MP4 with sound (to a file through SDL's disk driver, never a speaker); movie clock against sound and wall time from the movie sync lines. Normal mode, since deterministic mode clocks movies by vsync. The logo movies play first, so the title comes at about frame 1450 and its input starts at 1500.",
+  "deterministic": false,
+  "movies": true,
+  "exit_frame": 6400,
+  "secs": 600,
+  "autopad": "1500:DOWN,1560:DOWN,1620:DOWN,1700:DOWN,1780:DOWN,1860:CIRCLE,2000:DOWN,2060:DOWN,2140:CIRCLE",
+  "control": [],
+  "game_shot_every": 120,
+  "hd_shot_every": 2,
+  "marks": {
+    "1820": "title on the theatre",
+    "1960": "theatre list",
+    "2100": "theatre list row 3",
+    "2600": "movie",
+    "4000": "movie later",
+    "5200": "movie end"
+  },
+  "checks": {
+    "log_has": [
+      "movie: 1001_1 from .*with sound",
+      "movie: closed after"
+    ],
+    "min_pairing": 0.5
+  }
+}

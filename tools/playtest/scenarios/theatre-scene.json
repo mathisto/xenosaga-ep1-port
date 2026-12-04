@@ -1,0 +1,51 @@
+{
+  "name": "theatre-scene",
+  "order": 41,
+  "about": "The Event Theatre's in-game scene \"The Start-up Test 2\" (event 1010): the theatre starts the event on a fresh game state; dialogue advanced with CIRCLE.",
+  "deterministic": true,
+  "exit_frame": 6600,
+  "autopad": "1220:DOWN,1280:DOWN,1340:CIRCLE,1480:DOWN,1540:DOWN,1600:DOWN,1680:CIRCLE",
+  "control": [
+    "@2600 CIRCLE",
+    "@2750 CIRCLE",
+    "@2900 CIRCLE",
+    "@3050 CIRCLE",
+    "@3200 CIRCLE",
+    "@3350 CIRCLE",
+    "@3500 CIRCLE",
+    "@3650 CIRCLE",
+    "@3800 CIRCLE",
+    "@3950 CIRCLE",
+    "@4100 CIRCLE",
+    "@4250 CIRCLE",
+    "@4400 CIRCLE",
+    "@4550 CIRCLE",
+    "@4700 CIRCLE",
+    "@4850 CIRCLE",
+    "@5000 CIRCLE",
+    "@5150 CIRCLE",
+    "@5300 CIRCLE",
+    "@5450 CIRCLE",
+    "@5600 CIRCLE",
+    "@5750 CIRCLE",
+    "@5900 CIRCLE",
+    "@6050 CIRCLE",
+    "@6200 CIRCLE",
+    "@6350 CIRCLE",
+    "@6500 CIRCLE"
+  ],
+  "game_shot_every": 120,
+  "marks": {
+    "1460": "theatre list",
+    "1650": "theatre list row 4",
+    "2200": "scene",
+    "3100": "scene dialogue",
+    "4600": "scene later",
+    "6400": "scene end"
+  },
+  "checks": {
+    "log_has": [
+      "event 1010|ev1010|theatre"
+    ]
+  }
+}

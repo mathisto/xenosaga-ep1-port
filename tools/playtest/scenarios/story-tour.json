@@ -1,0 +1,44 @@
+{
+  "name": "story-tour",
+  "order": 70,
+  "about": "Field jumps (cf test command) from the tutorial field to the U.M.N. simulator's targets across the story: Woglinde, Pleroma, the U-TIC battleship, the Cathedral Ship, Encephalon, the Song of Nephilim; a state line after each.",
+  "deterministic": true,
+  "exit_frame": 9640,
+  "autopad": "2500:START,2620:CIRCLE,2740:CIRCLE,2860:CIRCLE,2980:CIRCLE",
+  "control": [
+    "@include field",
+    "@5000 cf 329 4",
+    "@5590 state",
+    "@5740 cf 819 1",
+    "@6330 state",
+    "@6490 cf 1049 1",
+    "@7080 state",
+    "@7240 cf 1419 1",
+    "@7830 state",
+    "@7990 cf 2429 1",
+    "@8580 state",
+    "@8740 cf 2869 1",
+    "@9330 state"
+  ],
+  "game_shot_every": 150,
+  "marks": {
+    "5390": "woglinde",
+    "5590": "woglinde later",
+    "6140": "pleroma",
+    "6320": "pleroma later",
+    "6890": "u-tic battleship",
+    "7070": "u-tic later",
+    "7640": "cathedral ship",
+    "7820": "cathedral later",
+    "8390": "encephalon",
+    "8570": "encephalon later",
+    "9140": "song of nephilim",
+    "9320": "song later"
+  },
+  "checks": {
+    "log_has": [
+      "playtest: jump to cf0329, entrance 4",
+      "playtest: jump to cf2869"
+    ]
+  }
+}

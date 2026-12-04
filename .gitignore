@@ -73,6 +73,7 @@
 !/tools/header_types.py
 !/tools/header_inputs/
 !/tools/tu/
+!/tools/playtest/
 
 # The TU acceptance audit and the modules its gate imports directly.
 !/tools/tu_audit.py

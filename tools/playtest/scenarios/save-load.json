@@ -1,0 +1,38 @@
+{
+  "name": "save-load",
+  "order": 21,
+  "needs": "save-make",
+  "about": "A new game process with save-make's memory card: title (UP, UP, DOWN puts the cursor on Continue whatever it starts on), Continue, memory card 1, the first slot, Yes, done: back in the tutorial field, then a walk and the pause screen.",
+  "deterministic": true,
+  "exit_frame": 3200,
+  "autopad": "1200:UP/4,1260:UP/4,1320:DOWN/4,1400:CIRCLE",
+  "control": [
+    "@1560 CIRCLE",
+    "@1700 CIRCLE",
+    "@1840 CIRCLE",
+    "@2000 CIRCLE",
+    "@2300 LSUP/40",
+    "@2500 START",
+    "@2620 START",
+    "@2800 LSDOWN/40"
+  ],
+  "game_shot_every": 30,
+  "marks": {
+    "1380": "title on continue",
+    "1500": "load devices",
+    "1640": "load slots",
+    "1780": "load question",
+    "1940": "load done",
+    "2250": "field after load",
+    "2560": "pause after load",
+    "3100": "field later"
+  },
+  "checks": {
+    "log_has": [
+      "memory card 1: "
+    ],
+    "log_lacks": [
+      "autosaves: "
+    ]
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "name": "save-make",
+  "order": 20,
+  "about": "The memory card save screen in the tutorial field (the screen a save point opens, through the savemenu test command): memory card 1, the first slot, Yes, done. Leaves the card for save-load.",
+  "deterministic": true,
+  "exit_frame": 6000,
+  "autopad": "2500:START,2620:CIRCLE,2740:CIRCLE,2860:CIRCLE,2980:CIRCLE",
+  "control": [
+    "@include field",
+    "@5000 savemenu",
+    "@5120 CIRCLE",
+    "@5240 CIRCLE",
+    "@5360 UP",
+    "@5420 CIRCLE",
+    "@5600 CIRCLE",
+    "@5720 CROSS",
+    "@5840 CROSS"
+  ],
+  "game_shot_every": 60,
+  "marks": {
+    "4990": "tutorial field",
+    "5080": "save screen devices",
+    "5200": "save slots",
+    "5390": "save question",
+    "5540": "save written",
+    "5960": "back in the field"
+  },
+  "checks": {
+    "log_has": [
+      "playtest: save screen opens",
+      "playtest: save screen closed",
+      "autosave written"
+    ],
+    "files": [
+      "save/memcard0/BASLUS-20469Xeno*/BASLUS-20469Xeno*",
+      "save/autosave/BASLUS-20469Xeno00/BASLUS-20469Xeno00"
+    ]
+  }
+}
