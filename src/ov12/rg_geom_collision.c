@@ -24,14 +24,45 @@ extern const char geomCollisionAssertRobot1NotNil[]; /* "pRobot1 != NIL" */
 extern const char geomCollisionAssertPoly2NotNil[]; /* "pPoly2 != NIL" */
 
 /*
- * Scratch hit record filled by the ball and robot handlers: the hit normal and the
- * other collider. The values are written here but never read back in this file.
+ * Hit record filled by the ball and robot handlers: the hit normal and the other
+ * collider. Nothing in this file reads it: the callbacks do, through the contact
+ * pointer, as the tail of an RgBgCollision (see RgGeomColiReport below).
  */
 typedef struct {
     RgVector normal;      /* +0x00 */
     void *otherObject;    /* +0x10 */
     unsigned char unmodeled_14[0xC];
 } RgGeomColiHit;
+
+#ifdef XENO_PC
+#include "ov12/rg_handler.h"
+/*
+ * The callbacks read their contact argument as an RgBgCollision (rg_handler.h):
+ * the contact point, then the hit normal at +0x10 and the other collider at
+ * +0x20. On the PS2 the contact vector and `hit` sit back to back on the stack
+ * (_BallVsBall: contact at sp+0x60, hit.normal at sp+0x70, hit.otherObject at
+ * sp+0x80), so the one pointer covers all three and `hit` is read through it.
+ * On PC the locals are laid out differently and the handlers read a null
+ * geom, so the record is built explicitly before each call.
+ */
+static void RgGeomColiReport(RgGeomColiCallback callback, void *object, const float *contact,
+                             const RgGeomColiHit *hit)
+{
+    RgBgCollision record __attribute__((aligned(16)));
+    int i;
+
+    for (i = 0; i < 4; i++) {
+        record.hitDirection[i] = contact[i];
+        record.direction[i] = hit->normal[i];
+    }
+    record.geom = (RgGeom *) hit->otherObject;
+    callback(object, record.hitDirection);
+}
+#define RG_GEOM_COLI_REPORT(callback, object, contact) \
+    RgGeomColiReport((callback), (object), (contact), &hit)
+#else
+#define RG_GEOM_COLI_REPORT(callback, object, contact) (callback)((object), (contact))
+#endif
 
 /* Handler table indexed by the [typeA][typeB] geometry types of a pair. */
 typedef int (*RgGeomCollisionHandler)(RgGeomCollisionPair *pPair);
@@ -100,12 +131,12 @@ static int _BallVsBall(RgGeomCollisionPair *pArg)
         XrgCopyVector(hit.normal, check.penetration);
         if (pArg->callback1 != 0) {
             hit.otherObject = ball2;
-            pArg->callback1(ball1, contact);
+            RG_GEOM_COLI_REPORT(pArg->callback1, ball1, contact);
         }
         if (pArg->callback2 != 0) {
             XrgNegateVector(hit.normal, hit.normal);
             hit.otherObject = ball1;
-            pArg->callback2(ball2, contact);
+            RG_GEOM_COLI_REPORT(pArg->callback2, ball2, contact);
         }
         return 1;
     }
@@ -183,12 +214,12 @@ static int _BallVsPoly(RgGeomCollisionPair *pArg)
     hit.normal[3] = 1.0f;
     if (pArg->callback1 != 0) {
         hit.otherObject = poly;
-        pArg->callback1(ball, contactPtr);
+        RG_GEOM_COLI_REPORT(pArg->callback1, ball, contactPtr);
     }
     if (pArg->callback2 != 0) {
         XrgNegateVector(hit.normal, hit.normal);
         hit.otherObject = ball;
-        pArg->callback2(poly, contactPtr);
+        RG_GEOM_COLI_REPORT(pArg->callback2, poly, contactPtr);
     }
     return 1;
 }
@@ -248,11 +279,11 @@ static int _RobotVsPoly(RgGeomCollisionPair *pArg)
     XrgNormalizeVector(hit.normal, results.m_correction);
     if (pArg->callback1 != 0) {
         hit.otherObject = poly;
-        pArg->callback1(robot, contactPtr);
+        RG_GEOM_COLI_REPORT(pArg->callback1, robot, contactPtr);
     }
     if (pArg->callback2 != 0) {
         hit.otherObject = robot;
-        pArg->callback2(poly, contactPtr);
+        RG_GEOM_COLI_REPORT(pArg->callback2, poly, contactPtr);
     }
     if ((robot->ball.point.geom.status & RG_GEOM_STATUS_PUSH_OUT) != 0) {
         __RgGeomPointGetPos(&robot->ball.point, position, geomCollisionSourcePath, 185);
@@ -324,12 +355,12 @@ static int _BallVsTray(RgGeomCollisionPair *pArg)
     }
     if (pArg->callback1 != 0) {
         hit.otherObject = tray;
-        pArg->callback1(point, contactPtr);
+        RG_GEOM_COLI_REPORT(pArg->callback1, point, contactPtr);
     }
     if (pArg->callback2 != 0) {
         XrgNegateVector(hit.normal, hit.normal);
         hit.otherObject = point;
-        pArg->callback2(tray, contactPtr);
+        RG_GEOM_COLI_REPORT(pArg->callback2, tray, contactPtr);
     }
     return 1;
 }
@@ -377,12 +408,12 @@ static int _BallVsPillar(RgGeomCollisionPair *pArg)
         hit.normal[1] = 1.0f;
         if (callback != 0) {
             hit.otherObject = pillar;
-            callback(point, hitContactPtr);
+            RG_GEOM_COLI_REPORT(callback, point, hitContactPtr);
         }
         callback = pArg->callback2;
         if (callback != 0) {
             hit.otherObject = point;
-            callback(pillar, hitContactPtr);
+            RG_GEOM_COLI_REPORT(callback, pillar, hitContactPtr);
         }
         result = 1;
     }
@@ -449,11 +480,11 @@ static int _RobVsTray(RgGeomCollisionPair *pArg)
     }
     if (pArg->callback1 != 0) {
         hit.otherObject = tray;
-        pArg->callback1(robot, contactPtr);
+        RG_GEOM_COLI_REPORT(pArg->callback1, robot, contactPtr);
     }
     if (pArg->callback2 != 0) {
         hit.otherObject = robot;
-        pArg->callback2(tray, contactPtr);
+        RG_GEOM_COLI_REPORT(pArg->callback2, tray, contactPtr);
     }
     if ((robot->ball.point.geom.status & RG_GEOM_STATUS_PUSH_OUT) != 0) {
         RgGeomPointSetPos(&robot->ball.point, check.clipped_position);
@@ -513,12 +544,12 @@ static int _RobVsPillar(RgGeomCollisionPair *pArg)
     __asm__ __volatile__("sqc2 vf31, 0(%0)" : : "r"(normalPtr) : "memory");
     if (pArg->callback1 != 0) {
         hit.otherObject = pillar;
-        pArg->callback1(robot, contactPtr);
+        RG_GEOM_COLI_REPORT(pArg->callback1, robot, contactPtr);
     }
     if (pArg->callback2 != 0) {
         XrgNegateVector(hit.normal, hit.normal);
         hit.otherObject = robot;
-        pArg->callback2(pillar, contactPtr);
+        RG_GEOM_COLI_REPORT(pArg->callback2, pillar, contactPtr);
     }
     if ((robot->ball.point.geom.status & RG_GEOM_STATUS_PUSH_OUT) != 0) {
         RgGeomPointSetPos(&robot->ball.point, results[1]);
