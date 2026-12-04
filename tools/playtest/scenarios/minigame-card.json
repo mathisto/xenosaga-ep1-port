@@ -1,0 +1,42 @@
+{
+  "name": "minigame-card",
+  "order": 60,
+  "about": "Mini-game 13 (card) started in the tutorial field with the minigame test command, as the item menu's passport would; CIRCLE every 120 frames.",
+  "deterministic": true,
+  "exit_frame": 7440,
+  "autopad": "2500:START,2620:CIRCLE,2740:CIRCLE,2860:CIRCLE,2980:CIRCLE",
+  "control": [
+    "@include field",
+    "@5000 minigame 13",
+    "@5440 CIRCLE",
+    "@5560 CIRCLE",
+    "@5680 CIRCLE",
+    "@5800 CIRCLE",
+    "@5920 CIRCLE",
+    "@6040 CIRCLE",
+    "@6160 CIRCLE",
+    "@6280 CIRCLE",
+    "@6400 CIRCLE",
+    "@6520 CIRCLE",
+    "@6640 CIRCLE",
+    "@6760 CIRCLE",
+    "@6880 CIRCLE",
+    "@7000 CIRCLE",
+    "@7120 CIRCLE",
+    "@7240 CIRCLE",
+    "@7360 CIRCLE"
+  ],
+  "game_shot_every": 120,
+  "marks": {
+    "5240": "start",
+    "5540": "after 0.5 min",
+    "6040": "later",
+    "6640": "later still",
+    "7340": "end"
+  },
+  "checks": {
+    "log_has": [
+      "playtest: mini-game 13 starts"
+    ]
+  }
+}

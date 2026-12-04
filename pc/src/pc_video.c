@@ -288,6 +288,8 @@ static void shot_hash(int w, int h)
  *                                               "Run event"; game.c GameDrawSync)
  *   record NAME [frames]                       records the GIF stream (gsreplay)
  *                                               from the next frame to NAME.gif
+ *   cf N [E], savemenu, minigame N, menuunlock, state, note TEXT
+ *                                               playtest harness commands (pc_playtest.c)
  * <file>.frame holds the current frame number. */
 volatile int pc_jump_event;            /* "event N": read by GameDrawSync */
 volatile int pc_test_fight_request;    /* "fight": read by GameDrawSync */
@@ -302,6 +304,7 @@ uint16_t pc_buttons_read(SDL_GameController *pad, const Uint8 *keys);       /* p
 unsigned int pc_video_frame_no(void) { return frame_no; }
 
 static void control_exec(const char *path, char *line);
+int pc_playtest_command(const char *line);      /* pc_playtest.c */
 
 static void control_poll(void)
 {
@@ -408,6 +411,8 @@ static void control_exec(const char *path, char *line)
 
             gs_trace_draws = line[5] ? atoi(line + 6) : 3000;
             pc_log("control: tracing draws from frame %u", frame_no);
+        } else if (pc_playtest_command(line)) {
+            /* a playtest command (pc_playtest.c) */
         } else if (line[0]) {
             char *sl = strchr(line, '/');
             unsigned int hold = sl ? (unsigned int)atoi(sl + 1) : 6;

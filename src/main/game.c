@@ -1469,6 +1469,25 @@ void GameDrawSync(void)
         pc_jump_event = 0;
         Java_xeno_util_Runtime_jump_sub(0x10000000 + ev, -1);
     }
+    {
+        /* playtest harness (pc/src/pc_playtest.c): "cf N [E]" and "state" */
+        extern volatile int pc_pt_cf, pc_pt_cf_entrance, pc_pt_state;
+        extern int MenuScenarioNoGet(void);
+        extern void pc_log(const char *fmt, ...);
+
+        if (pc_pt_cf >= 0) {
+            int cf = pc_pt_cf;
+
+            pc_pt_cf = -1;
+            pc_log("playtest: jump to cf%04d, entrance %d", cf, pc_pt_cf_entrance);
+            Java_xeno_util_Runtime_jump_sub(cf, pc_pt_cf_entrance);
+        }
+        if (pc_pt_state) {
+            pc_pt_state = 0;
+            pc_log("playtest: state mode %d event %#x scenario %d", (int)GameLoopState.kind,
+                   (unsigned int)GameLoopState.current_event_id, MenuScenarioNoGet());
+        }
+    }
 #endif
     VibrationEngine();
     xglStudioMainCameraMove();
@@ -1763,6 +1782,39 @@ int GameModeCfMain(void)
     SCRIPT_incCfTime();
 #ifdef XENO_PC
     pcAutosaveTick();
+    {
+        /* playtest harness (pc/src/pc_playtest.c): "savemenu" and "minigame N" act
+         * once the player could open the main menu (the TRIANGLE test below) */
+        extern volatile int pc_pt_field, pc_pt_minigame;
+        extern void pc_log(const char *fmt, ...);
+        extern void pc_pt_run_minigame(int n);
+
+        if (pc_pt_field && !(GameLoopState.flags_wide & (GAME_FLAG_NO_TALK_POINT | GAME_FLAG_ACTOR_LOOK_AT | GAME_FLAG_ACTOR_HOLD | GAME_FLAG_SCRIPT_END))
+            && WIN_checkActiveWindow() == 0 && SCRIPT_sceneChangeTimeGet() == 0 && !(GameLoopState.flags & GAME_FLAG_ENTERED_SCRIPT)
+            && GameLoopState.controlled_actor != 0 && xglCdSync() == 0 && SCRIPT_talkIgnoreGet() == 0 && GameLoopState.status == 0) {
+            int what = pc_pt_field;
+
+            pc_pt_field = 0;
+            if (what == 1) {
+                pc_log("playtest: save screen opens");
+                GameStateSave();
+                MenuFileMain(0);
+                GameLoopState.status = GAME_STATUS_LOCK_LONG;
+                pc_log("playtest: save screen closed");
+                return 0;
+            }
+            if (what == 2) {
+                pc_log("playtest: mini-game %d starts", pc_pt_minigame);
+                GameLoopState.status = GAME_STATUS_LOCK_LONG;
+                GameStateSaveCameraLight();
+                pc_pt_run_minigame(pc_pt_minigame);
+                pc_log("playtest: mini-game %d returned", pc_pt_minigame);
+                if (GameLoopState.flags & GAME_FLAG_EXIT)
+                    return 1;
+                return 0;
+            }
+        }
+    }
 #endif
     /* START pauses and TRIANGLE opens the main menu, when no talk, window or script blocks it. */
     if (PadData.pressed & (PAD_START | PAD_TRIANGLE)) {

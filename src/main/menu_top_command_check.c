@@ -502,6 +502,14 @@ void TopMenu(void)
         if (MenuScenarioNo == MENU_TOP_SCENARIO_PROLOGUE) {
             MenuTopCommandLock |= MENU_TOP_LOCK_UMN;
         }
+#ifdef XENO_PC
+        {
+            extern volatile int pc_pt_menu_unlock;  /* playtest harness: "menuunlock" */
+
+            if (pc_pt_menu_unlock)
+                MenuTopCommandLock = 0;
+        }
+#endif
         initialWork->state = MENU_TOP_STATE_ENTER;
         break;
     }

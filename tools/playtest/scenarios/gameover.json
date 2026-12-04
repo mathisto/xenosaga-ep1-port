@@ -1,0 +1,47 @@
+{
+  "name": "gameover",
+  "order": 30,
+  "about": "A real lost battle: event 2550 (the Cathedral Ship boss) from the tutorial field with the level 1 party, CIRCLE every 120 frames until the party falls; the game-over picture (tagged Pillarbox), its menu, and Retry Battle, which starts the battle again.",
+  "deterministic": true,
+  "exit_frame": 6900,
+  "autopad": "2500:START,2620:CIRCLE,2740:CIRCLE,2860:CIRCLE,2980:CIRCLE",
+  "control": [
+    "@include field",
+    "@5000 event 2550",
+    "@5140 state",
+    "@5600 CIRCLE",
+    "@5660 SQUARE",
+    "@5720 CIRCLE",
+    "@5780 SQUARE",
+    "@5840 CIRCLE",
+    "@5900 SQUARE",
+    "@5960 CIRCLE",
+    "@6020 SQUARE",
+    "@6080 CIRCLE",
+    "@6140 SQUARE",
+    "@6200 CIRCLE",
+    "@6260 SQUARE",
+    "@6320 CIRCLE",
+    "@6380 SQUARE",
+    "@6440 CIRCLE",
+    "@6500 SQUARE",
+    "@6560 CIRCLE",
+    "@6620 SQUARE",
+    "@6680 CIRCLE",
+    "@6740 SQUARE"
+  ],
+  "game_shot_every": 60,
+  "marks": {
+    "5900": "battle",
+    "6120": "party down",
+    "6200": "game over picture",
+    "6300": "game over menu",
+    "6500": "battle retried"
+  },
+  "checks": {
+    "log_has": [
+      "control: starting event 2550",
+      "sequence BATTLE2[\\s\\S]*sequence BATTLE2"
+    ]
+  }
+}

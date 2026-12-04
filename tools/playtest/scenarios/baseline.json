@@ -1,0 +1,31 @@
+{
+  "name": "baseline",
+  "order": 10,
+  "about": "Today's route as the regression baseline: title, new game, the opening event, the virtual tutorial field, the first battle.",
+  "deterministic": true,
+  "exit_frame": 9100,
+  "autopad": "2500:START,2620:CIRCLE,2740:CIRCLE,2860:CIRCLE,2980:CIRCLE",
+  "control": [
+    "@include newgame",
+    "@6600 fight",
+    "@include battle"
+  ],
+  "marks": {
+    "2400": "title",
+    "3000": "opening event",
+    "3870": "tutorial window",
+    "4500": "tutorial dialogue",
+    "5200": "tutorial radar",
+    "6320": "name box dialogue",
+    "6900": "battle tutorial box",
+    "7800": "battle HUD",
+    "8550": "battle commands",
+    "8980": "battle attack"
+  },
+  "checks": {
+    "log_has": [
+      "autosave written",
+      "encounter with a field enemy"
+    ]
+  }
+}

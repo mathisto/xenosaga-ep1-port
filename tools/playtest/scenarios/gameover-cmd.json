@@ -1,0 +1,28 @@
+{
+  "name": "gameover-cmd",
+  "order": 31,
+  "about": "The game-over screen alone, from the tutorial field (the gameover test command calls GameOverChoice): the picture, the menu, the cursor down and back up, then Retry Battle, which the test logs as choice 0.",
+  "deterministic": true,
+  "exit_frame": 5640,
+  "autopad": "2500:START,2620:CIRCLE,2740:CIRCLE,2860:CIRCLE,2980:CIRCLE",
+  "control": [
+    "@include field",
+    "@5000 gameover",
+    "@5240 DOWN",
+    "@5300 DOWN",
+    "@5420 UP",
+    "@5480 UP",
+    "@5540 CIRCLE"
+  ],
+  "game_shot_every": 60,
+  "marks": {
+    "5040": "game over fading in",
+    "5150": "game over menu",
+    "5360": "game over menu moved"
+  },
+  "checks": {
+    "log_has": [
+      "gameover test: choice 0"
+    ]
+  }
+}
