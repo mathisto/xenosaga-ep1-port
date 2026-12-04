@@ -1834,6 +1834,11 @@ static int _DamageExecCmd(RgRobotStatus *status, RgBody *body, RgCmd *command)
         }
         return result;
     }
+#ifdef XENO_PC
+    /* The original falls off the end here with the nonzero result still in
+     * the result register; the PC build returns it rather than rely on %eax. */
+    return result;
+#endif
 }
 
 static int _DamagePassTime(RgRobotStatus *status, RgBody *body, float deltaTime)
