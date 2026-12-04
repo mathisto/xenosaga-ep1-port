@@ -644,8 +644,23 @@ int MSG_queuePop(MsgQueue *queue, unsigned char *destination, int limit)
  * Copies one line of message text from *source to *destination and returns
  * its width. *source is set to NULL at the end of the text.
  */
+#ifdef XENO_PC
+/*
+ * The original's output and input cursors live in the fourth and fifth
+ * argument registers, but its only callers (TMENU_setItem and TMENU_addItem
+ * in twsys_init.c) pass three arguments: on the PS2 a3 and t0 are scratch
+ * registers. On the PC they are stack slots the caller never reserved, and the
+ * function writes both (it takes their addresses), over the caller's frame.
+ * The PC build keeps them as locals.
+ */
+int MSG_copyln(unsigned char **destination, unsigned char **source, int flags)
+{
+    unsigned char *output;
+    unsigned char *input;
+#else
 int MSG_copyln(unsigned char **destination, unsigned char **source, int flags, unsigned char *output, unsigned char *input)
 {
+#endif
     unsigned int width;
 
     output = *destination;
