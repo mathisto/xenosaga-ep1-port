@@ -151,7 +151,7 @@ static void tap_entry(uint32_t tag)
         tap_model_seen = tag & ~TAP_MODEL;
 }
 
-static void tap_state(const DrawState *d, int squeezed)
+static void tap_state(const DrawState *d, int squeezed, float sq, float shift, int pre_scx0, int pre_scx1)
 {
     ScnGsState s;
 
@@ -178,6 +178,10 @@ static void tap_state(const DrawState *d, int squeezed)
     s.scx0 = d->scx0; s.scx1 = d->scx1; s.scy0 = d->scy0; s.scy1 = d->scy1;
     s.prim = (uint32_t)(r_prmodecont ? r_prim : (r_prmode | (r_prim & 7)));
     s.tex0 = d->cx.tex0;
+    s.ws_sq = sq;               /* v5: how the GS squeezed what follows, and its scissor before */
+    s.ws_shift = shift;
+    s.pre_scx0 = pre_scx0;
+    s.pre_scx1 = pre_scx1;
     if (tap_state_valid && memcmp(&s.flags, &tap_state_last.flags, sizeof(s) - sizeof(ScnGsRec)) == 0)
         return;
     tap_state_last = s;
@@ -198,8 +202,8 @@ static void tap_state(const DrawState *d, int squeezed)
 
 #define TAP_U8(c) ((uint8_t)((c) <= 0 ? 0 : (c) >= 255 ? 255 : (c)))
 
-/* a primitive the GS is about to draw (after the widescreen squeeze) */
-static void tap_prim(const GsCmd *cmd, int n, int squeezed)
+/* a primitive the GS is about to draw (after the widescreen squeeze sq, shift) */
+static void tap_prim(const GsCmd *cmd, int n, int squeezed, float sq, float shift, int pre_scx0, int pre_scx1)
 {
     ScnGsPrim *open;
     ScnGsVertex *v;
@@ -218,7 +222,7 @@ static void tap_prim(const GsCmd *cmd, int n, int squeezed)
         return;
     }
     tap_model_flush();
-    tap_state(&cmd->st, squeezed);
+    tap_state(&cmd->st, squeezed, sq, shift, pre_scx0, pre_scx1);
     open = tap_last_kind == SCN_GS_PRIM ? (ScnGsPrim *)(tap_buf + tap_last_at) : NULL;
     if (!open || open->type != (uint32_t)cmd->type || tap_last_at + open->r.size != tap_n) {
         open = tap_rec(SCN_GS_PRIM, sizeof(ScnGsPrim));
@@ -387,6 +391,20 @@ static void tap_display(uint64_t pmode, uint64_t dispfb, uint64_t display)
         o->pmode = pmode;
         o->dispfb = dispfb;
         o->display = display;
+    }
+}
+
+/* v5: an anchor tag of the game's (pc_ws.c), in GS order */
+static void tap_anchor(uint32_t lo)
+{
+    ScnGsAnchor *o;
+
+    tap_upload_end();
+    tap_model_flush();
+    o = tap_rec(SCN_GS_ANCHOR, sizeof(*o));
+    if (o) {
+        o->op = (lo >> 28) & 3;
+        o->cls = (lo >> 24) & 15;
     }
 }
 

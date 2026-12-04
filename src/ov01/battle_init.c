@@ -6391,7 +6391,11 @@ void objDispEnCur(CursorObject *cursor)
     }
     grGpInit(&packet);
     monsNameDisp(&packet, tgtUnitGet(), 8, 0x5C, isEnemy);
+#ifdef XENO_PC
+    PC_WS_GR_SEND(grPacketSend(&packet), PC_WS_LEFT);
+#else
     grPacketSend(&packet);
+#endif
 }
 
 /* The body is empty, so neither argument is read. */

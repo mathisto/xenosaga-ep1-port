@@ -529,19 +529,18 @@ static void xglCameraViewTravel(StudioCamera *studio, Vector4 *offset)
     nearClip = screen->clipRange.x;
     ratio.w = ratio.z = screen->clipRange.z / screen->clipRange.w;
 #ifdef XENO_PC
-    /* Hor+ widescreen: the frustum is 4/3 wider (16:9 instead of 4:3) at the
-     * same vertical extent. The projection built from it in
-     * xglCameraViewVolume therefore squeezes the scene into the unchanged
-     * frame buffer (the display stretches it back), and the culling planes,
-     * derived from the same frustum, widen with it. */
+    /* Hor+ widescreen: the frustum is k times wider (k = 4/3 for 16:9
+     * instead of 4:3, 8/3 for 32:9; pc_ws.c) at the same vertical extent. The
+     * projection built from it in xglCameraViewVolume therefore squeezes the
+     * scene into the unchanged frame buffer (the display stretches it back),
+     * and the culling planes, derived from the same frustum, widen with it:
+     * what the sides of a wide screen show is not culled. */
     {
-        extern int pc_widescreen;
-
         if (pc_widescreen) {
-            ratio.x *= 4.0f / 3.0f;
-            ratio.y *= 4.0f / 3.0f;
-            ratio.z *= 4.0f / 3.0f;
-            ratio.w *= 4.0f / 3.0f;
+            ratio.x *= pc_ws_k;
+            ratio.y *= pc_ws_k;
+            ratio.z *= pc_ws_k;
+            ratio.w *= pc_ws_k;
         }
     }
 #endif

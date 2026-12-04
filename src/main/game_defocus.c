@@ -1212,6 +1212,10 @@ static void DefocusMain(XglPacket *packet)
     int remaining;
     int type;
 
+#ifdef XENO_PC
+    /* widescreen anchors (pc_ws.c): blur copies and passes cover the whole frame */
+    pc_ws_packet(packet, PC_WS_TAG(PC_WS_OP_PUSH, PC_WS_FRAME));
+#endif
     sceVif1PkCnt(packet, 0);
     sceVif1PkAddDataN(packet, Head_13, 20);
     remaining = DEFOCUS_LAYER_COUNT - 1;
@@ -1230,6 +1234,9 @@ static void DefocusMain(XglPacket *packet)
     } while (remaining >= 0);
     sceVif1PkCnt(packet, 0);
     sceVif1PkAddDataN(packet, Tail_15, 16);
+#ifdef XENO_PC
+    pc_ws_packet(packet, PC_WS_TAG(PC_WS_OP_POP, PC_WS_FRAME));
+#endif
 }
 
 /* Points the render callback at DefocusMain while any layer has a type, and

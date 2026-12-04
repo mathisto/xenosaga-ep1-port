@@ -20,7 +20,8 @@ TICK_V1 = np.dtype([
     ("delta_base_seq", "<u8"), ("flags", "<u4"), ("pad", "<u4")])     # flags: v2 (0 in v1); v1, v2: 192 bytes
 TICK = np.dtype(TICK_V1.descr + [("n_proreal", "<u4"), ("off_proreal", "<u4"), ("refl_rot_x", "<f4"),
                                  ("refl_rot_y", "<f4"), ("gs_bytes", "<u4"), ("off_gs", "<u4"),
-                                 ("pad3", "<u4", 10)])     # v3, v4: 256 bytes (gs_* 0 in v3)
+                                 ("ws_aspect", "<f4"), ("tick_flags", "<u4"),
+                                 ("pad3", "<u4", 8)])     # v3-v5: 256 bytes (gs_* 0 in v3, ws_* 0 before v5)
 VIEW = np.dtype([("viewport", "<u4"), ("camera_addr", "<u4"), ("view_matrix", "<f4", (4, 4)),
                  ("camera_to_world", "<f4", (4, 4)), ("position", "<f4", 4), ("rotation", "<f4", 4),
                  ("screen_scale", "<f4", 4), ("screen_offset", "<f4", 4), ("near", "<f4"), ("far", "<f4"),
@@ -92,7 +93,8 @@ class Tick:
 # ---- v4: the raw GS stream (ScnGs*) ----
 GS_SEG = np.dtype([("magic", "S4"), ("size", "<u4"), ("chain_tick", "<u4"), ("chain_start", "<u4"), ("serial", "<u4"),
                    ("records", "<u4"), ("flags", "<u4"), ("model_progs", "<u4")])
-GS_KINDS = {1: "state", 2: "prim", 3: "upload", 4: "copy", 5: "clut", 6: "model", 7: "display", 8: "reset"}
+GS_KINDS = {1: "state", 2: "prim", 3: "upload", 4: "copy", 5: "clut", 6: "model", 7: "display", 8: "reset",
+            9: "anchor"}
 GS_STATE = np.dtype([("kind", "<u2"), ("pad", "<u2"), ("size", "<u4"), ("flags", "<u4"),
                      ("fbp", "<u4"), ("fbw", "<u4"), ("fpsm", "<u4"), ("fbmsk", "<u4"),
                      ("zbp", "<u4"), ("zpsm", "<u4"), ("ztst", "<u4"), ("atst", "<u4"), ("aref", "<u4"), ("afail", "<u4"),
@@ -102,6 +104,11 @@ GS_STATE = np.dtype([("kind", "<u2"), ("pad", "<u2"), ("size", "<u4"), ("flags",
                      ("wms", "<u4"), ("wmt", "<u4"), ("minu", "<u4"), ("maxu", "<u4"), ("minv", "<u4"), ("maxv", "<u4"),
                      ("ta0", "<u4"), ("ta1", "<u4"), ("fogcol", "<u4"), ("scx0", "<i4"), ("scx1", "<i4"),
                      ("scy0", "<i4"), ("scy1", "<i4"), ("prim", "<u4"), ("tex0", "<u8")])
+GS_STATE_V4 = GS_STATE      # 176 bytes; v5 appends the widescreen squeeze (192)
+GS_STATE = np.dtype(GS_STATE_V4.descr + [("ws_sq", "<f4"), ("ws_shift", "<f4"), ("pre_scx0", "<i4"),
+                                         ("pre_scx1", "<i4")])
+GS_ANCHOR = np.dtype([("kind", "<u2"), ("pad", "<u2"), ("size", "<u4"), ("op", "<u4"), ("cls", "<u4"),
+                      ("param", "<u4"), ("pad2", "<u4")])     # v5
 GS_VERT = np.dtype([("x", "<f4"), ("y", "<f4"), ("z", "<u4"), ("rgba", "u1", 4), ("s", "<f4"), ("t", "<f4"),
                     ("q", "<f4"), ("f", "<u4")])
 GS_PRIM = np.dtype([("kind", "<u2"), ("pad", "<u2"), ("size", "<u4"), ("type", "<u4"), ("count", "<u4")])
@@ -116,8 +123,8 @@ GS_MODEL = np.dtype([("kind", "<u2"), ("pad", "<u2"), ("size", "<u4"), ("progs",
                      ("scx0", "<i4"), ("scx1", "<i4"), ("scy0", "<i4"), ("scy1", "<i4")])
 GS_DISPLAY = np.dtype([("kind", "<u2"), ("pad", "<u2"), ("size", "<u4"), ("pmode", "<u8"), ("dispfb", "<u8"),
                        ("display", "<u8")])
-GS_REC = {1: GS_STATE, 2: GS_PRIM, 3: GS_UPLOAD, 4: GS_COPY, 5: GS_CLUT, 6: GS_MODEL, 7: GS_DISPLAY}
-for dt, n in ((GS_SEG, 32), (GS_STATE, 176), (GS_VERT, 32), (GS_PRIM, 16), (GS_UPLOAD, 56), (GS_COPY, 32),
+GS_REC = {1: GS_STATE, 2: GS_PRIM, 3: GS_UPLOAD, 4: GS_COPY, 5: GS_CLUT, 6: GS_MODEL, 7: GS_DISPLAY, 9: GS_ANCHOR}
+for dt, n in ((GS_SEG, 32), (GS_STATE_V4, 176), (GS_STATE, 192), (GS_ANCHOR, 24), (GS_VERT, 32), (GS_PRIM, 16), (GS_UPLOAD, 56), (GS_COPY, 32),
               (GS_CLUT, 24), (GS_MODEL, 48), (GS_DISPLAY, 32)):
     assert dt.itemsize == n, (dt, dt.itemsize, n)
 
@@ -143,6 +150,8 @@ def gs_record(kind, b):
     if kind == 2:
         h = np.frombuffer(b, GS_PRIM, 1)[0]
         return h, np.frombuffer(b, GS_VERT, int(h["count"]), 16)
+    if kind == 1 and len(b) < GS_STATE.itemsize:     # v4
+        return np.frombuffer(b, GS_STATE_V4, 1)[0]
     if kind in GS_REC:
         return np.frombuffer(b, GS_REC[kind], 1)[0]
     return None

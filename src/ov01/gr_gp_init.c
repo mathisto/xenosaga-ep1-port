@@ -410,7 +410,11 @@ void grVramCopy(GrVramCopyParams *params)
     count = &packet.count;
     GR_PACKET_QUAD(&packet, (*count)++)->tag.control.bits = 2;
 
+#ifdef XENO_PC
+    PC_WS_GR_SEND(grPacketSend(&packet), PC_WS_FRAME);
+#else
     grPacketSend(&packet);
+#endif
 }
 
 void grOpenF2(GrPacket *packet)
@@ -710,12 +714,24 @@ void grPutSpr(GrPacket *packet, GrSpr *prim, int flag)
 void grPacketSend(GrPacket *packet)
 {
     XglPacket *vif1Packet;
+#ifdef XENO_PC
+    /* widescreen anchors (pc_ws.c): the caller's class around the block */
+    unsigned int anchor = pc_ws_tags ? pc_ws_gr_anchor : 0;
+#endif
 
     vif1Packet = xglPacketGetCurrent();
     sceVif1PkCnt(vif1Packet, 0);
     sceVif1PkAddCode(vif1Packet, VIF_CODE_FLUSH);
     sceVif1PkOpenDirectHLCode(vif1Packet, 0);
+#ifdef XENO_PC
+    if (anchor)
+        pc_ws_gif(vif1Packet, PC_WS_TAG(PC_WS_OP_PUSH, anchor));
+#endif
     sceVif1PkAddDirectDataN(vif1Packet, packet->data, packet->count);
+#ifdef XENO_PC
+    if (anchor)
+        pc_ws_gif(vif1Packet, PC_WS_TAG(PC_WS_OP_POP, anchor));
+#endif
     sceVif1PkCloseDirectHLCode(vif1Packet);
     sceVif1PkTerminate(vif1Packet);
 }
@@ -851,11 +867,15 @@ int grBBCalc(MatrixCommand *command, int *screen_x, int *screen_y)
          * numbers, ally marker) that pc_gs.c squeezes again by 3/4 about the
          * screen centre (x = 256), which pulled the off-centre ones inwards.
          * Undo that squeeze on the anchor so the sprite lands on the unit
-         * and keeps its 4:3 shape. */
-        extern int pc_widescreen;
+         * and keeps its 4:3 shape. Any aspect: k instead of 4/3 (pc_ws.c). */
+        extern int pc_ws_k43;
 
-        if (pc_widescreen)
-            *screen_x = 256 + (*screen_x - 256) * 4 / 3;
+        if (pc_widescreen) {
+            if (pc_ws_k43)
+                *screen_x = 256 + (*screen_x - 256) * 4 / 3;
+            else
+                *screen_x = 256 + (int)((float)(*screen_x - 256) * pc_ws_k);
+        }
     }
 #endif
     return 1;

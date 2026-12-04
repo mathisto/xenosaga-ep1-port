@@ -825,6 +825,23 @@ void xglFontPrintExtFunc(int ot, FontExtFunc function, void *argument)
     }
 }
 
+#ifdef XENO_PC
+/* Widescreen anchors (pc_ws.c): a queue entry that sends a marker into the
+ * flush's packet, so that the anchor brackets the prints queued between a push
+ * and its pop in the same bucket. Here, in this TU, because the queue keeps
+ * only the low 24 bits of a callback's address (see FONT_OP_CALLBACK). */
+static void pc_ws_font_cb(FontDrawCursor *cursor, void *argument)
+{
+    pc_ws_direct(cursor->packet, (unsigned int)argument);
+}
+
+void pc_ws_font(int ot, unsigned int tag)
+{
+    if (pc_ws_tags)
+        xglFontPrintExtFunc(ot, pc_ws_font_cb, (void *)tag);
+}
+#endif
+
 /*
  * Queues a formatted debug print at (x, y), preceded by a reset command. The position is
  * doubled when debug mode is 0.

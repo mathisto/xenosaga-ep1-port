@@ -56,4 +56,43 @@ extern int pc_det_on;
 #define PC_SCENE_OWNER(p) (pc_scene_owner = (unsigned int)(p), pc_scene_owner_kind = 0)
 #define PC_SCENE_OWNER_AS(p, kind) (pc_scene_owner = (unsigned int)(p), pc_scene_owner_kind = (kind))
 
+/* Widescreen (pc/src/pc_ws.c, research 35). pc_ws_k is how much wider than
+ * 4:3 the screen is (1 when not widescreen; 4/3 for 16:9, 7/3 for 21:9, 8/3
+ * for 32:9): the camera widens its frustum by it and the GS squeezes 2D by
+ * 1/k. Anchor tags bracket 2D whose place on a wide screen the game knows:
+ * GS NOP writes that pc_gs.c reads (it moves anchored 2D in the game's own
+ * window) and the scene capture records for the HD renderer. They are sent
+ * only while pc_ws_tags is set (widescreen or a scene capture), so a 4:3
+ * game without a capture draws exactly what it did. */
+extern int pc_widescreen;
+extern float pc_ws_k;
+extern int pc_ws_tags;
+#define PC_WS_DEFAULT 0
+#define PC_WS_CENTER 1
+#define PC_WS_LEFT 2
+#define PC_WS_RIGHT 3
+#define PC_WS_STRETCH 4
+#define PC_WS_FRAME 5
+#define PC_WS_WORLD 6
+#define PC_WS_FOLLOW 7
+#define PC_WS_OP_PUSH 0
+#define PC_WS_OP_POP 1
+#define PC_WS_OP_FRAMEMODE 2
+#define PC_WS_TAG(op, cls) (0x80000000u | ((unsigned int)(op) << 28) | ((unsigned int)(cls) << 24))
+/* the marker through the nml direct list (nmlModelDirectSend: the radar, nml users) */
+void pc_ws_nml(unsigned int tag);
+/* the marker as a VIF1 DIRECTHL block appended to an XglPacket (fades, passes) */
+void pc_ws_packet(void *packet, unsigned int tag);
+/* the marker as a GIF packet inside an open DIRECT block (grPacketSend) */
+void pc_ws_gif(void *packet, unsigned int tag);
+/* the marker as raw packet data in a font-flush callback (sceVif1PkAddDirectDataN) */
+void pc_ws_direct(void *packet, unsigned int tag);
+/* a font queue entry that sends the marker when the queue is flushed (xgl_font.c) */
+void pc_ws_font(int ot, unsigned int tag);
+/* grPacketSend (OV01) brackets its block with this class when it is not 0 */
+extern unsigned int pc_ws_gr_anchor;
+#define PC_WS_GR_SEND(send, cls) (pc_ws_gr_anchor = (cls), send, pc_ws_gr_anchor = 0)
+/* an event scene is playing (game.c), for the scene capture's tick flags */
+extern int pc_ws_event;
+
 #endif /* PC_PRELUDE_H */

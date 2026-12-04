@@ -1116,7 +1116,11 @@ void fadeObjDraw(FadeObjTask *self)
     GR_PACKET_QUAD(&packet, packet.count)->xyz.z = 0xFFFFFC;
     GR_PACKET_QUAD(&packet, packet.count++)->xyz.flags = 0;
 
+#ifdef XENO_PC
+    PC_WS_GR_SEND(grPacketSend(&packet), PC_WS_STRETCH);
+#else
     grPacketSend(&packet);
+#endif
 }
 
 extern void GS_REG_SET(void *packet, long long register_id, long long control);
@@ -1514,6 +1518,10 @@ void encEffObjDraw(EncEffDrawArg *arg)
     }
     pk = xglPacketGetCurrent();
     grGpInit(&packet);
+#ifdef XENO_PC
+    /* the shattered frame: tiles of the grabbed screen over all of it (research 35) */
+    pc_ws_packet(pk, PC_WS_TAG(PC_WS_OP_PUSH, PC_WS_FRAME));
+#endif
     sceVif1PkCnt(pk, 0);
     sceVif1PkAddCode(pk, 0x11000000);
     sceVif1PkOpenDirectHLCode(pk, 0);
@@ -1531,6 +1539,9 @@ void encEffObjDraw(EncEffDrawArg *arg)
     }
     sceVif1PkAddDirectDataN(pk, packet.data, packet.count);
     sceVif1PkCloseDirectHLCode(pk);
+#ifdef XENO_PC
+    pc_ws_packet(pk, PC_WS_TAG(PC_WS_OP_POP, PC_WS_FRAME));
+#endif
     sceVif1PkTerminate(pk);
     encEffAppend();
 }
@@ -1602,7 +1613,11 @@ void encEffAppend(void)
         GR_PACKET_QUAD(gp, *count)->xyz.z = depth;
         GR_PACKET_QUAD(gp, (*count)++)->xyz.flags = 0;
     }
+#ifdef XENO_PC
+    PC_WS_GR_SEND(grPacketSend(gp), PC_WS_FRAME);
+#else
     grPacketSend(gp);
+#endif
 }
 
 /* The two frame-buffer base halfwords (indexed by the display and the back

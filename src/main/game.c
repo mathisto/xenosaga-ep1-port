@@ -2061,30 +2061,16 @@ pc_retry_battle:
     radar.red = radar.green = radar.blue = GAME_RADAR_RGB;
     radar.alpha = GAME_RADAR_ALPHA;
 #ifdef XENO_PC
-    /* Widescreen: the 2D is squeezed into the 4:3 middle of the 16:9 screen
-     * (pc_gs.c); the radar goes to the bottom-right corner of the 16:9
-     * screen instead. A GS NOP write carrying a marker (ignored by a real
-     * GS) before and after its draws tells pc_gs.c to move them 64 squeezed
-     * pixels right, scissor included. */
-    {
-        extern int pc_widescreen;
-        static u32 shiftOn[12] __attribute__((aligned(16))) = {
-            0, 0, 0, 0x51000002U, 0x8001U, 0x10000000U, 0xEU, 0, 64, 0x58574D4BU, 0x7FU, 0 };
-
-        if (pc_widescreen)
-            nmlModelDirectSend(5, shiftOn, 3);
-    }
+    /* Widescreen: the 2D is squeezed into the 4:3 middle of the wide screen
+     * (pc_gs.c); the radar goes to the bottom-right corner of the HUD area
+     * instead. An anchor tag (pc_ws.c: GS NOP writes, ignored by a real GS)
+     * before and after its draws tells pc_gs.c to move them, scissor and mask
+     * included, and the HD renderer to place them at the right edge. */
+    pc_ws_nml(PC_WS_TAG(PC_WS_OP_PUSH, PC_WS_RIGHT));
 #endif
     GameRadarDraw(&radar);
 #ifdef XENO_PC
-    {
-        extern int pc_widescreen;
-        static u32 shiftOff[12] __attribute__((aligned(16))) = {
-            0, 0, 0, 0x51000002U, 0x8001U, 0x10000000U, 0xEU, 0, 0, 0x58574D4BU, 0x7FU, 0 };
-
-        if (pc_widescreen)
-            nmlModelDirectSend(5, shiftOff, 3);
-    }
+    pc_ws_nml(PC_WS_TAG(PC_WS_OP_POP, PC_WS_RIGHT));
 #endif
     }
     return 0;
@@ -2316,6 +2302,10 @@ void Game(void)
         if (GameLoopState.status != 0) {
             GameLoopState.status--;
         }
+#ifdef XENO_PC
+        /* for the scene capture's tick flags: an event scene plays (research 35) */
+        pc_ws_event = GameLoopState.kind == GAME_MODE_CF_EVENT;
+#endif
         switch (GameLoopState.kind) {
         case GAME_MODE_INIT:
             GameLoopState.kind = GAME_MODE_CF_MAIN;

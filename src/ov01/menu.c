@@ -381,7 +381,11 @@ void menuBatObjDraw(ObjectTask *task)
     } while (i >= 0);
     grCloseSpr();
     calcSpline(sSp, (Vector4 *)(pos + 24), 2);
+#ifdef XENO_PC
+    PC_WS_GR_SEND(grPacketSend(&packet), PC_WS_LEFT);
+#else
     grPacketSend(&packet);
+#endif
 }
 
 extern int dataItmBoxChk(int id);
@@ -1434,7 +1438,11 @@ void menuBoostObjDrawCha(ObjectTask *task) {
         menuStatSprite(&packet, x + 0x28, y - 0x22, 0x14, 0x18, fw, fh);
         menuStatSprite(&packet, x + 0x26, y - 0x24, 0x18, 0x1C, 0xC0, 0x20);
         grCloseSpr();
+#ifdef XENO_PC
+        PC_WS_GR_SEND(grPacketSend(&packet), PC_WS_LEFT);
+#else
         grPacketSend(&packet);
+#endif
     }
 }
 
@@ -1488,7 +1496,11 @@ void menuBoostObjDrawSel(ObjectTask *task) {
             } while (i < n);
         }
         grCloseSpr();
+#ifdef XENO_PC
+        PC_WS_GR_SEND(grPacketSend(&packet), PC_WS_LEFT);
+#else
         grPacketSend(&packet);
+#endif
     }
 }
 
@@ -1607,7 +1619,11 @@ void menuCritObjDraw(ObjectTask *task)
                            digitX + 0xB1, 0x3B);
         }
         grCloseSpr();
+#ifdef XENO_PC
+        PC_WS_GR_SEND(grPacketSend(&packet), PC_WS_RIGHT);
+#else
         grPacketSend(&packet);
+#endif
     }
 }
 
@@ -1638,7 +1654,11 @@ void menuATBObjDraw(ObjectTask *task)
             menuTgtLineDisp(task, &packet);
         }
     }
+#ifdef XENO_PC
+    PC_WS_GR_SEND(grPacketSend(&packet), PC_WS_RIGHT);
+#else
     grPacketSend(&packet);
+#endif
 }
 
 /* Sets the rest height mapH moves toward: nonzero selects MENU_MAP_H_SET. */
@@ -2110,7 +2130,11 @@ void menuStockObjDraw(ObjectTask *task)
         menuStatSprite2(&packet, faceX - 2, faceY - 2, width + 4, 0x1C, 0xC0, 0x20, 0xD9, 0x3D);
     }
     grCloseSpr();
+#ifdef XENO_PC
+    PC_WS_GR_SEND(grPacketSend(&packet), PC_WS_RIGHT);
+#else
     grPacketSend(&packet);
+#endif
 }
 
 /*
@@ -2429,7 +2453,11 @@ void menuStatObjDraw(ObjectTask *task) {
     work = task->work;
     unit = work->unit;
     menuPlStatPut(task, &packet, unit);
+#ifdef XENO_PC
+    PC_WS_GR_SEND(grPacketSend(&packet), PC_WS_LEFT);
+#else
     grPacketSend(&packet);
+#endif
     if (unit == actUnitGet()) {
         menuStatNamePut(task);
     }
@@ -2876,13 +2904,19 @@ void menuKeyGuideDisp(ObjectTask *guideTask, BattleUnit *unitTask, int phase)
      * its L1 and R1, which are drawn as the layout's shoulder glyphs */
     if (pc_buttons_active()) {
         menuStatSprite(&packet, 8 + PC_FOOT_L, 0x1A8, 0xB2 - PC_FOOT_L - PC_FOOT_R, 0xB, 0x4C + PC_FOOT_L, 0xAF);
+        pc_ws_font(0x00ffffff, PC_WS_TAG(PC_WS_OP_PUSH, PC_WS_LEFT));    /* with the footer */
         xglFontPrint(10, 0x1A8 - 4, 0x00ffffff, pc_buttons_glyph_text(4, 12));      /* L1 */
         xglFontPrint(8 + 0xB2 - PC_FOOT_R + 1, 0x1A8 - 4, 0x00ffffff, pc_buttons_glyph_text(5, 12)); /* R1 */
+        pc_ws_font(0x00ffffff, PC_WS_TAG(PC_WS_OP_POP, PC_WS_LEFT));
     } else
 #endif
     menuStatSprite(&packet, 8, 0x1A8, 0xB2, 0xB, 0x4C, 0xAF);
     grCloseSpr();
+#ifdef XENO_PC
+    PC_WS_GR_SEND(grPacketSend(&packet), PC_WS_LEFT);
+#else
     grPacketSend(&packet);
+#endif
 }
 
 /*
@@ -2934,7 +2968,9 @@ void keyGideDisp(GrPacket *packet, int x, int y, int button)
         text[n++] = sym[b][1];
         text[n] = 0;
         /* depth above the stat sprites (SPRITE_Z 0xFFFFFC), so the tile stays behind */
+        pc_ws_font(0x00ffffff, PC_WS_TAG(PC_WS_OP_PUSH, PC_WS_LEFT));    /* with the command list */
         xglFontPrint(x + 2, y, 0x00ffffff, (const char *)text);
+        pc_ws_font(0x00ffffff, PC_WS_TAG(PC_WS_OP_POP, PC_WS_LEFT));
         return;
     }
 #endif

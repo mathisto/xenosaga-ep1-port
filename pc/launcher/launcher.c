@@ -53,11 +53,46 @@
 
 typedef struct Settings {
     int gl, fullscreen, widescreen, scale, hd;
+    int aspect;                 /* index into ws_ids: 4:3, 16:9, 21:9, 32:9 or the screen's own */
+    int hud_edges;              /* past 16:9, the HUD at the screen's edges (else within the middle 16:9) */
     char disc[LP_PATH], shared_mods[LP_PATH];
     char hd_text[8];            /* the HD window's starting text style: a, b, c1, c2 or c3 */
 } Settings;
 
 static Settings set;
+
+/* The aspect the game draws for (XENO_PC_WIDESCREEN, research 35): 4:3, a fixed
+ * width, or the screen's own ("screen": its size, so any aspect up to 32:9). */
+enum { WS_43, WS_169, WS_219, WS_329, WS_SCREEN, WS_COUNT };
+static const char *const ws_ids[WS_COUNT] = { "4:3", "16:9", "21:9", "32:9", "screen" };
+
+/* The aspect string passed on ("16:9", "3440x1440"); "4:3" when not wider. */
+static const char *ws_value(char *out, size_t n)
+{
+    SDL_Rect b;
+
+    if (set.aspect != WS_SCREEN) {
+        snprintf(out, n, "%s", ws_ids[set.aspect]);
+        return out;
+    }
+    if (SDL_GetDisplayBounds(0, &b) == 0 && b.h > 0 && b.w * 3 > b.h * 4 + b.h / 50)
+        snprintf(out, n, "%dx%d", b.w, b.h);
+    else
+        snprintf(out, n, "4:3");
+    return out;
+}
+
+/* How wide that is, for the settings page */
+static double ws_ratio(void)
+{
+    char v[32];
+    int a = 0, b = 0;
+
+    ws_value(v, sizeof(v));
+    if (sscanf(v, "%d:%d", &a, &b) == 2 || sscanf(v, "%dx%d", &a, &b) == 2)
+        return b ? (double)a / b : 4.0 / 3.0;
+    return 4.0 / 3.0;
+}
 static char conf_dir[LP_PATH], conf_file[LP_PATH], data_dir[LP_PATH], mods_dir[LP_PATH];
 static char extract_dir[LP_PATH], ffmpeg_cmd[LP_PATH], log_path[LP_PATH], exe_dir[LP_PATH];
 
@@ -69,13 +104,17 @@ static void load_settings(void)
     set.gl = 1;
     set.fullscreen = 1;
     set.widescreen = 1;
+    set.aspect = -1;            /* none in the file: the screen's own, or widescreen= below */
+    set.hud_edges = 0;
     set.scale = 0;              /* chosen from the display below */
     set.hd = 0;
     set.disc[0] = 0;
     set.shared_mods[0] = 0;
     snprintf(set.hd_text, sizeof(set.hd_text), "c1");
-    if (!f)
+    if (!f) {
+        set.aspect = WS_SCREEN;
         return;
+    }
     while (fgets(line, sizeof(line), f)) {
         char *eq = strchr(line, '='), *v;
         size_t n;
@@ -93,6 +132,14 @@ static void load_settings(void)
             set.fullscreen = atoi(v) != 0;
         else if (!strcmp(line, "widescreen"))
             set.widescreen = atoi(v) != 0;
+        else if (!strcmp(line, "aspect")) {
+            int i;
+
+            for (i = 0; i < WS_COUNT; i++)
+                if (!strcmp(v, ws_ids[i]))
+                    set.aspect = i;
+        } else if (!strcmp(line, "hud_anchor"))
+            set.hud_edges = !strcmp(v, "edges");
         else if (!strcmp(line, "scale"))
             set.scale = atoi(v);
         else if (!strcmp(line, "disc"))
@@ -106,6 +153,9 @@ static void load_settings(void)
             snprintf(set.hd_text, sizeof(set.hd_text), "%s", v);
     }
     fclose(f);
+    /* a launcher.ini from before aspect=: widescreen=1 was 16:9 */
+    if (set.aspect < 0)
+        set.aspect = set.widescreen ? WS_169 : WS_43;
 }
 
 /* Controller layout: the game's own setting (pc/src/pc_buttons.c), kept in
@@ -162,7 +212,8 @@ static void save_settings(void)
     if (!(f = fopen(tmp, "w")))
         return;
     fprintf(f, "renderer=%s\nfullscreen=%d\nwidescreen=%d\nscale=%d\ndisc=%s\n", set.gl ? "gl" : "software",
-            set.fullscreen, set.widescreen, set.scale, set.disc);
+            set.fullscreen, set.aspect != WS_43, set.scale, set.disc);
+    fprintf(f, "aspect=%s\nhud_anchor=%s\n", ws_ids[set.aspect], set.hud_edges ? "edges" : "safe");
     fprintf(f, "hd=%d\nhd_text=%s\n", set.hd, set.hd_text);
     if (set.shared_mods[0])
         fprintf(f, "shared_mods=%s\n", set.shared_mods);
@@ -1128,7 +1179,7 @@ static void mods_readme(void)
 
 /* ---- options ---- */
 
-enum { R_RENDERER, R_DISPLAY, R_WIDE, R_SCALE, R_PAD, R_HD, R_DISC, R_LAUNCH, R_QUIT, R_COUNT };
+enum { R_RENDERER, R_DISPLAY, R_WIDE, R_HUD, R_SCALE, R_PAD, R_HD, R_DISC, R_LAUNCH, R_QUIT, R_COUNT };
 
 /* The HD renderer ships next to the launcher in the HD package only. */
 static int hd_available(void)
@@ -1209,8 +1260,15 @@ static const char *row_help(int r)
     case R_DISPLAY:
         return "Fullscreen fills the screen. In the game, F11 or Alt+Enter switches between the two.";
     case R_WIDE:
-        return set.widescreen ? "16:9: the game shows more to the sides instead of stretching."
-                              : "4:3: the original picture, with bars at the sides.";
+        return set.aspect == WS_43 ? "4:3: the original picture, with bars at the sides."
+               : set.aspect == WS_SCREEN ? "Your screen's own shape: the game shows more to the sides "
+                                           "instead of stretching, up to 32:9."
+                                         : "The game shows more to the sides instead of stretching.";
+    case R_HUD:
+        return set.hud_edges ? "On a screen wider than 16:9, the battle HUD and the radar sit at the "
+                               "screen's edges."
+                             : "On a screen wider than 16:9, the battle HUD and the radar stay within the "
+                               "middle 16:9, where the eye is.";
     case R_SCALE:
         return set.gl ? "How many times the PS2's 512x448 picture is drawn. Pick the one matching your screen; "
                         "higher is sharper but needs a faster graphics card."
@@ -1270,11 +1328,17 @@ static int options(void)
     int sel = R_LAUNCH, act;
     const char *note = getenv("XENO_LAUNCHER_NOTE");
     int hd_row = hd_available();
-    float step = hd_row ? 56 : 62;      /* one more row: keep Launch clear of the footer */
 
     for (;;) {
         char v[160], err[200];
         float y = 176;
+        /* the HUD row only matters past 16:9 */
+        int hud_row = ws_ratio() > 16.0 / 9.0 + 0.01;
+        /* more rows: keep Launch clear of the footer */
+        float step = hd_row && hud_row ? 50 : hd_row || hud_row ? 56 : 62;
+
+        if (sel == R_HUD && !hud_row)
+            sel = R_WIDE;
 
         if (setup_state == 1) {
             ConvStatus s;
@@ -1293,8 +1357,19 @@ static int options(void)
         y += step;
         value_row(R_DISPLAY, sel, y, "Display", set.fullscreen ? "Fullscreen" : "Window", 1);
         y += step;
-        value_row(R_WIDE, sel, y, "Widescreen", set.widescreen ? "On  (16:9)" : "Off  (4:3)", 1);
+        if (set.aspect == WS_SCREEN) {
+            char a[32];
+
+            snprintf(v, sizeof(v), "Screen  (%s)", ws_value(a, sizeof(a)));
+        } else {
+            snprintf(v, sizeof(v), "%s", set.aspect == WS_43 ? "Off  (4:3)" : ws_ids[set.aspect]);
+        }
+        value_row(R_WIDE, sel, y, "Widescreen", v, 1);
         y += step;
+        if (hud_row) {
+            value_row(R_HUD, sel, y, "HUD", set.hud_edges ? "Screen edges" : "Middle 16:9", 1);
+            y += step;
+        }
         snprintf(v, sizeof(v), "%dx  \xc2\xb7  %d\xc3\x97%d  \xc2\xb7  %s", set.scale, 512 * set.scale,
                  448 * set.scale, scale_tag(set.scale));
         value_row(R_SCALE, sel, y, "Internal resolution", v, set.gl);
@@ -1368,9 +1443,13 @@ static int options(void)
                 sel--;
             if (sel == R_SCALE && !set.gl)
                 sel--;
+            if (sel == R_HUD && !hud_row)
+                sel--;
             break;
         case A_DOWN:
             sel = sel >= R_LAUNCH ? R_RENDERER : sel + 1;
+            if (sel == R_HUD && !hud_row)
+                sel++;
             if (sel == R_SCALE && !set.gl)
                 sel++;
             if (sel == R_HD && !hd_row)
@@ -1393,7 +1472,8 @@ static int options(void)
             switch (sel) {
             case R_RENDERER: set.gl = !set.gl; break;
             case R_DISPLAY: toggle_fullscreen(); break;
-            case R_WIDE: set.widescreen = !set.widescreen; break;
+            case R_WIDE: set.aspect = (set.aspect + d + WS_COUNT) % WS_COUNT; break;
+            case R_HUD: set.hud_edges = !set.hud_edges; break;
             case R_PAD: pad_layout = (pad_get() + d + 3) % 3; pad_save(); break;
             case R_HD: set.hd = !set.hd; break;
             case R_SCALE:
@@ -1468,7 +1548,13 @@ static void game_env(void)
 #endif
     lp_setenv("XENO_PC_RENDERER", set.gl ? "gl" : NULL);
     lp_setenv("XENO_PC_FULLSCREEN", set.fullscreen ? "1" : NULL);
-    lp_setenv("XENO_PC_WIDESCREEN", set.widescreen ? "1" : NULL);
+    {
+        char a[32];
+
+        ws_value(a, sizeof(a));
+        lp_setenv("XENO_PC_WIDESCREEN", strcmp(a, "4:3") ? a : NULL);
+        lp_setenv("XENO_PC_HUD", set.hud_edges ? "edges" : NULL);
+    }
     pad_layout = -1;                      /* re-read: the game's Mod Options may have changed it */
     lp_setenv("XENO_PC_BUTTONS", pad_ids[pad_get()]);
     snprintf(v, sizeof(v), "%d", set.scale);
@@ -1496,8 +1582,8 @@ static void game_env(void)
 static void start_hd(int hd)
 {
 #ifdef _WIN32
-    char exe[LP_PATH + 16], ring[64], log[LP_PATH + 32], aspect[8];
-    const char *argv[16];
+    char exe[LP_PATH + 16], ring[64], log[LP_PATH + 32], aspect[32];
+    const char *argv[20];
     int n = 0;
     LpProc *p;
 
@@ -1508,7 +1594,7 @@ static void start_hd(int hd)
     snprintf(exe, sizeof(exe), "%s\\xrender.exe", exe_dir);
     snprintf(ring, sizeof(ring), "xeno-hd-%d", (int)_getpid());
     snprintf(log, sizeof(log), "%s%chd-renderer.log", data_dir, LP_SEP);
-    snprintf(aspect, sizeof(aspect), "%s", set.widescreen ? "16:9" : "4:3");
+    ws_value(aspect, sizeof(aspect));
     lp_remove(log);
     argv[n++] = exe;
     argv[n++] = "live";
@@ -1522,6 +1608,10 @@ static void start_hd(int hd)
     argv[n++] = "--primary";    /* the one window: it takes the focus and the keyboard */
     argv[n++] = "--hd-style";   /* the text style it starts with (F4 cycles them) */
     argv[n++] = set.hd_text;
+    if (set.hud_edges) {
+        argv[n++] = "--hud";
+        argv[n++] = "edges";
+    }
     argv[n] = NULL;
     if (!(p = lp_spawn(argv, 0, 0, log)))
         return;
