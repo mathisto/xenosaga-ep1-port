@@ -53,7 +53,8 @@ typedef struct RgWeaponCreateInfoPlayerView {
 /*
  * RgGeomGroupCreateRobot is defined void (its body ends in a tail jump), but
  * the result register still holds the geometry it created and this caller
- * passes it on, so only this caller declares the pointer return.
+ * passes it on, so only this caller declares the pointer return. The PC
+ * build, where no register survives that way, returns it explicitly.
  */
 extern RgGeomPoint *RgGeomGroupCreateRobot(RgGeomGroup *pGroup, void *parent);
 

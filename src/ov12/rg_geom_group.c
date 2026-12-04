@@ -331,7 +331,25 @@ RgGeomBall *RgGeomGroupCreateBall(RgGeomGroup *pGroup, void *parent)
  * unless its assert fires, so the caller receives the geometry
  * _CreateRobotWithGroup returned. The value is used, but the function never
  * returns it explicitly.
+ *
+ * On PC nothing keeps that register: a void function on i386 leaves whatever
+ * it last computed in %eax, so the body of every robot got some other object
+ * as its geometry. The physics step never ran on it, the engine force piled
+ * up unread, and neither robot moved. The PC build returns the geometry.
  */
+#ifdef XENO_PC
+RgGeom *RgGeomGroupCreateRobot(RgGeomGroup *pGroup, void *parent)
+{
+    RgGeom *geom;
+
+    if (pGroup == 0) {
+        assert_prog(geomGroupAssertGroupNotNil, geomGroupSourcePath, 281);
+    }
+    geom = _CreateRobotWithGroup(pGroup);
+    RgGeomSetParent(geom, parent);
+    return geom;
+}
+#else
 void RgGeomGroupCreateRobot(RgGeomGroup *pGroup, void *parent)
 {
     if (pGroup == 0) {
@@ -339,6 +357,7 @@ void RgGeomGroupCreateRobot(RgGeomGroup *pGroup, void *parent)
     }
     RgGeomSetParent(_CreateRobotWithGroup(pGroup), parent);
 }
+#endif
 
 /* Creates a polygon in the group, sets its parent and its collision data. */
 RgGeom *RgGeomGroupCreatePoly(RgGeomGroup *pGroup, void *parent,

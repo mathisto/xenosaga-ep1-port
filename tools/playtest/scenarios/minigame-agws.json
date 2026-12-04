@@ -1,7 +1,7 @@
 {
   "name": "minigame-agws",
   "order": 60,
-  "about": "Mini-game 12 (agws) started in the tutorial field with the minigame test command, as the item menu's passport would; CIRCLE every 120 frames and short left-stick holds, for about a minute of A.G.W.S. after it starts.",
+  "about": "Mini-game 12 (agws) started in the tutorial field with the minigame test command, as the item menu's passport would; CIRCLE every 120 frames and short left-stick holds, for about a minute of A.G.W.S. after it starts. The left stick (or the d-pad) drives the robot, camera-relative; the battle takes input from about frame 5958, so the first hold pushes forward toward the CPU robot and the rest strafe left and right. A moving robot shows about 54 km/h on the HUD.",
   "deterministic": true,
   "exit_frame": 9600,
   "autopad": "2500:START,2620:CIRCLE,2740:CIRCLE,2860:CIRCLE,2980:CIRCLE",
@@ -12,8 +12,8 @@
     "@5560 CIRCLE",
     "@5680 CIRCLE",
     "@5800 CIRCLE",
-    "@5840 LSRIGHT/40",
     "@5920 CIRCLE",
+    "@5960 LSUP/60",
     "@6040 CIRCLE",
     "@6160 CIRCLE",
     "@6280 CIRCLE",
