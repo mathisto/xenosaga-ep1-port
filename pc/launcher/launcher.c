@@ -31,6 +31,8 @@
  * upscale_quality= (quality, the default; balanced, performance or ultra)
  * pass the HD renderer's temporal upscaler (--upscaler, --upscale-quality;
  * its research/60-upscalers.md). There is no menu row for them yet.
+ * msaa= (4, the default; 1, 2 or 8) is the HD window's multisampling when
+ * upscaler=off (--msaa); an upscaler smooths edges itself.
  *
  * First run of the HD package (hdprep.c): after the conversion, xrender
  * builds the HD text styles (hd-text) and the HD texture pack (hd-tex, when
@@ -83,6 +85,7 @@ typedef struct Settings {
     int hd_tex;                 /* use the HD texture pack (hd-tex next to xrender.exe) when it exists */
     char upscaler[8];           /* the HD window's temporal upscaler: off, fsr, dlss or dlaa */
     char upscale_quality[16];   /* its preset: quality, balanced, performance or ultra */
+    int msaa;                   /* the HD window's multisampling with upscaler=off: 1, 2, 4 or 8 */
 } Settings;
 
 static Settings set;
@@ -141,6 +144,7 @@ static void load_settings(void)
     set.hd_tex = 1;
     snprintf(set.upscaler, sizeof(set.upscaler), "off");
     snprintf(set.upscale_quality, sizeof(set.upscale_quality), "quality");
+    set.msaa = 4;
     if (!f) {
         set.aspect = WS_SCREEN;
         return;
@@ -189,6 +193,8 @@ static void load_settings(void)
         else if (!strcmp(line, "upscale_quality") && (!strcmp(v, "quality") || !strcmp(v, "balanced") ||
                                                       !strcmp(v, "performance") || !strcmp(v, "ultra")))
             snprintf(set.upscale_quality, sizeof(set.upscale_quality), "%s", v);
+        else if (!strcmp(line, "msaa") && (!strcmp(v, "1") || !strcmp(v, "2") || !strcmp(v, "4") || !strcmp(v, "8")))
+            set.msaa = atoi(v);
         else if (!strcmp(line, "hd_shadow")) {
             char *end;
             double d = strtod(v, &end);
@@ -261,7 +267,7 @@ static void save_settings(void)
     fprintf(f, "aspect=%s\nhud_anchor=%s\n", ws_ids[set.aspect], set.hud_edges ? "edges" : "safe");
     fprintf(f, "hd=%d\nhd_text=%s\nhd_shadow=%.2f\nhd_tex=%d\n", set.hd, set.hd_text, set.hd_shadow,
             set.hd_tex);
-    fprintf(f, "upscaler=%s\nupscale_quality=%s\n", set.upscaler, set.upscale_quality);
+    fprintf(f, "upscaler=%s\nupscale_quality=%s\nmsaa=%d\n", set.upscaler, set.upscale_quality, set.msaa);
     if (set.shared_mods[0])
         fprintf(f, "shared_mods=%s\n", set.shared_mods);
     fclose(f);
@@ -1741,7 +1747,7 @@ static void start_hd(int hd)
 {
 #ifdef _WIN32
     char exe[LP_PATH + 16], ring[64], log[LP_PATH + 32], aspect[32], shadow[16], tex[LP_PATH + 16];
-    char text_dir[LP_PATH + 16];
+    char text_dir[LP_PATH + 16], msaa[8];
     const char *argv[28];
     int n = 0;
     LpProc *p;
@@ -1795,6 +1801,10 @@ static void start_hd(int hd)
         argv[n++] = set.upscaler;
         argv[n++] = "--upscale-quality";
         argv[n++] = set.upscale_quality;
+    } else if (set.msaa > 1) {
+        snprintf(msaa, sizeof(msaa), "%d", set.msaa);
+        argv[n++] = "--msaa";       /* edges smoothed by multisampling (an upscaler does its own) */
+        argv[n++] = msaa;
     }
     argv[n] = NULL;
     if (!(p = lp_spawn(argv, 0, 0, log)))
