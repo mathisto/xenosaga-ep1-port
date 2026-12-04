@@ -1099,6 +1099,16 @@ void pc_scene_flush(int end, const void *packet)
         th->vsync = pc_vsync_counter();
         th->present = pc_video_frame_no();
         th->flush_in_frame = flushes_this_frame;
+        {
+            /* XENO_PC_SCENE_TICKLOG=N: "tick T at frame F" every N ticks, so a test
+             * harness can match the renderer's shots (named by tick) to game frames */
+            static int ticklog = -1;
+
+            if (ticklog < 0)
+                ticklog = getenv("XENO_PC_SCENE_TICKLOG") ? atoi(getenv("XENO_PC_SCENE_TICKLOG")) : 0;
+            if (ticklog > 0 && cur_tick % (unsigned)ticklog == 0)
+                pc_log("scene: tick %u at frame %u", (unsigned)cur_tick, (unsigned)th->present);
+        }
         w = pay + sizeof(*th);
 
         /* views */

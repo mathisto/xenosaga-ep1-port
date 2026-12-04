@@ -69,6 +69,12 @@ static struct {
     double wall_time;
     struct timespec last_play;
     int calls;
+    /* XENO_PC_MOVIE_LOG: sync figures for the playtest harness */
+    int sync_log, shown, skipped, underruns;
+    uint64_t padded;                    /* clock samples run on with no sound */
+    double max_ahead, max_behind;       /* picture time minus clock, ms */
+    struct timespec opened;
+    char name[64];
 } mv = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER, .vfd = -1, .afd = -1 };
 
 static SDL_Texture *mv_tex;
@@ -551,6 +557,15 @@ void pc_movie_close(void)
     mv.ring = NULL;
     pthread_mutex_unlock(&mv.lock);
     pc_log("movie: closed after %d frames", mv.display_index + 1);
+    if (mv.sync_log) {
+        double wall = since(&mv.opened), clock = mv.played / 48000.0;
+
+        pc_log("movie sync: %s wall %.2f s, sound clock %.2f s (%.4f of wall), picture to frame %d (%.2f s at "
+               "%.3f fps), %d shown, %d skipped, picture minus clock %+.1f to %+.1f ms, %d sound underruns, "
+               "%.2f s run on without sound", mv.name, wall, clock, wall > 0 ? clock / wall : 0,
+               mv.display_index, mv.fps > 0 ? (mv.display_index + 1) / mv.fps : 0, mv.fps, mv.shown,
+               mv.skipped, mv.max_behind, mv.max_ahead, mv.underruns, mv.padded / 48000.0);
+    }
     {
         extern unsigned int pc_movies_closed;
 
@@ -684,6 +699,12 @@ int pc_movie_open(const char *name, unsigned int lbn, int size)
     mv.calls = 0;
     mv.display_index = -1;
     mv.display_dirty = 0;
+    mv.sync_log = getenv("XENO_PC_MOVIE_LOG") != NULL;
+    mv.shown = mv.skipped = mv.underruns = 0;
+    mv.padded = 0;
+    mv.max_ahead = mv.max_behind = 0;
+    clock_gettime(CLOCK_MONOTONIC, &mv.opened);
+    snprintf(mv.name, sizeof(mv.name), "%s", base);
     mv.active = 1;
     pthread_create(&mv.vthread, NULL, video_reader, NULL);
     if (mv.has_audio)
@@ -764,12 +785,27 @@ int pc_movie_play(int *frame)
             mv.display_index = mv.slot_index[mv.head];
             mv.display_dirty = 1;
             mv.display_serial++;
+            mv.shown++;
+        } else {
+            mv.skipped++;
         }
         mv.head = (mv.head + 1) % MOVIE_SLOTS;
         mv.count--;
         pthread_cond_broadcast(&mv.cond);
     }
     done = mv.vid_eof && mv.count == 0 && (pc_det_on || !mv.has_audio || (mv.aud_eof && mv.ring_fill == 0));
+    if (mv.sync_log && mv.display_index >= 0 && mv.fps > 0 && !done) {
+        /* the frame on screen covers [index, index + 1) / fps: how far the clock is outside it */
+        double lo = (mv.display_index / mv.fps - t) * 1000, hi = ((mv.display_index + 1) / mv.fps - t) * 1000;
+
+        if (lo > mv.max_ahead)
+            mv.max_ahead = lo;
+        if (hi < mv.max_behind)
+            mv.max_behind = hi;
+        if (mv.calls % 300 == 0)
+            pc_log("movie sync: %s call %d wall %.2f s clock %.2f s frame %d", mv.name, mv.calls,
+                   since(&mv.opened), t, mv.display_index);
+    }
     pthread_mutex_unlock(&mv.lock);
     if (frame)
         *frame = target;
@@ -808,8 +844,12 @@ void pc_movie_mix(int16_t *out, int n)
      * takes a frame. That happens at the end of most converted movies, whose sound track
      * ends a little before the picture (PROLOGUE.mp4: 270.03 s of sound, 270.94 s of
      * picture), and it hung the game there. Let the clock run on so the last frames show. */
-    if (take < n && (mv.aud_eof || mv.count == MOVIE_SLOTS))
+    if (take < n && (mv.aud_eof || mv.count == MOVIE_SLOTS)) {
         mv.played += n - take;
+        mv.padded += n - take;
+    } else if (take < n) {
+        mv.underruns++;
+    }
     if (take)
         pthread_cond_broadcast(&mv.cond);
     pthread_mutex_unlock(&mv.lock);
