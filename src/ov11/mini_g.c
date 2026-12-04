@@ -312,7 +312,12 @@ extern const char viewerTitleFontControl[];
 extern const char viewerInfoFontControl[];
 static int mode_123;
 static int pic_124;
+#ifdef XENO_PC
+extern const char casinoUmnModeText[];
+static const char *MUSICLIST_125[1];
+#else
 static int MUSICLIST_125[1];
+#endif
 static int oldreq_126;
 extern const char miniSlotSedPath[];
 extern const char miniSlotSwdPath[];
@@ -5442,7 +5447,13 @@ static int init_121 = 0;
 
 static int mode_123 = 0;
 
+#ifdef XENO_PC
+/* The retail table holds the PS2 address of casinoUmnModeText (0x00a0c658,
+ * "Umnmode"): the casino plays data\sound\smd\Umnmode.SMD, the U.M.N. track. */
+static const char *MUSICLIST_125[1] = { casinoUmnModeText };
+#else
 static int MUSICLIST_125[1] = { 0x00a0c658U };
+#endif
 
 static int oldreq_126 = -1;
 
