@@ -1232,8 +1232,14 @@ static void _Paint2DFlush(void *pObject, RgDrawStudio *pStudio)
     int rectX0;
     int rectY1;
     int rectX1;
+#ifdef XENO_PC
+    unsigned int pcAnchor;
+#endif
 
     prevFlags = 0;
+#ifdef XENO_PC
+    pcAnchor = PC_WS_DEFAULT;
+#endif
     packet = (XglPacket *) packetBuffer;
     if (paint == 0) {
         assert_prog(paint2dAssertPaintNotNil, paint2dSourcePath, 1042);
@@ -1312,6 +1318,31 @@ static void _Paint2DFlush(void *pObject, RgDrawStudio *pStudio)
                     _closeVifGif(packet);
                 }
                 prim = flags & XRG_PAINT2D_GEOM_PRIMITIVE_MASK;
+#ifdef XENO_PC
+                /*
+                 * Widescreen (research 35): this 2D is drawn at Z 0x40000
+                 * (_Geom2D's corners), a scene depth, so the GS took it for
+                 * projected 3D and left it unsqueezed: the A.G.W.S. title and
+                 * HUD stretched across a wide screen. Requests placed on the
+                 * screen (home or a 2D offset, no depth test) are 4:3 2D: tag
+                 * them Center. 3D-anchored and depth-tested ones keep the GS's
+                 * own verdict.
+                 */
+                if (prim != 0 && req->draw != 0) {
+                    unsigned int kind = (unsigned int) req->offsetMode & XRG_PAINT2D_OFFSET_KIND_MASK;
+                    unsigned int want = (flags & XRG_PAINT2D_GEOM_DEPTH_TEST) == 0 &&
+                                        (kind == XRG_PAINT2D_OFFSET_HOME || kind == XRG_PAINT2D_OFFSET_2D)
+                                            ? PC_WS_CENTER : PC_WS_DEFAULT;
+
+                    if (want != pcAnchor) {
+                        if (pcAnchor != PC_WS_DEFAULT)
+                            pc_ws_packet(packet, PC_WS_TAG(PC_WS_OP_POP, pcAnchor));
+                        if (want != PC_WS_DEFAULT)
+                            pc_ws_packet(packet, PC_WS_TAG(PC_WS_OP_PUSH, want));
+                        pcAnchor = want;
+                    }
+                }
+#endif
                 if (prim != 0 && req->draw != 0) {
                     ((void (*)(XrgPaint2DDrawReq *, XglPacket *, XrgPaint2DVertex *, int)) req->draw)(req, packet, corners, prim);
                     prevFlags = flags;
@@ -1326,6 +1357,10 @@ static void _Paint2DFlush(void *pObject, RgDrawStudio *pStudio)
             req++;
         } while (i < paint->reqCount);
     }
+#ifdef XENO_PC
+    if (pcAnchor != PC_WS_DEFAULT)
+        pc_ws_packet(packet, PC_WS_TAG(PC_WS_OP_POP, pcAnchor));
+#endif
     size = sceVif1PkSize(packet);
     if (size != 0) {
         nmlModelDirectSend(view->projectionMode, (void *) SCRATCHPAD_BASE, size);
