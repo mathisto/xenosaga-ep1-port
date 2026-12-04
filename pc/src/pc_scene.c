@@ -46,6 +46,25 @@ _Static_assert(sizeof(ScnSlotHeader) == 32, "slot header");
 _Static_assert(sizeof(ScnAsset) == 32, "asset header");
 _Static_assert(sizeof(ScnTickHeader) == 256, "tick header");
 _Static_assert(sizeof(ScnProReal) == 480, "proreal");
+_Static_assert(sizeof(ScnGsSegment) == 32, "gs segment");
+_Static_assert(sizeof(ScnGsRec) == 8, "gs record");
+_Static_assert(sizeof(ScnGsState) == 176, "gs state");
+_Static_assert(sizeof(ScnGsVertex) == 32, "gs vertex");
+_Static_assert(sizeof(ScnGsPrim) == 16, "gs prim");
+_Static_assert(sizeof(ScnGsUpload) == 56, "gs upload");
+_Static_assert(sizeof(ScnGsCopy) == 32, "gs copy");
+_Static_assert(sizeof(ScnGsClut) == 24, "gs clut");
+_Static_assert(sizeof(ScnGsModel) == 48, "gs model");
+_Static_assert(sizeof(ScnGsDisplay) == 32, "gs display");
+
+/* the raw GS stream (pc_gs_tap.inc) */
+extern int gstap_on;
+extern uint32_t pc_gs_vu1_tag;
+void gstap_init(void);
+void gstap_chain(int end, uint32_t tick, uint32_t start);
+uint32_t gstap_drain(uint8_t *w, uint8_t *lim, void (*put)(uint64_t key, const void *p, uint32_t n));
+void gstap_forget_sent(void);
+uint32_t gstap_dropped(void);
 _Static_assert(sizeof(ScnView) == 224, "view");
 _Static_assert(sizeof(ScnInstance) == 352, "instance");
 /* pc_scene_owner_kind takes the PC_SCENE_OWNER_* values of pc_prelude.h, which equal SCN_OWNER_* */
@@ -247,10 +266,17 @@ void pc_scene_init(void)
     if (pc_det_on)
         writer_flags |= SCN_WRITER_DETERMINISTIC;
     writer_flags |= SCN_WRITER_STABLE_IDS;
+    {
+        extern int pc_widescreen;   /* pc_gs.c */
+
+        if (pc_widescreen)
+            writer_flags |= SCN_WRITER_WIDESCREEN;
+    }
     hdr->writer_flags = writer_flags;
     if (writer_flags & SCN_WRITER_LOCKSTEP)
         pc_log("scene capture: lockstep (XENO_PC_SCENE_LOCKSTEP=1): every snapshot waits for the reader");
     tsc_calibrate();
+    gstap_init();
     pc_scene_on = 1;
 }
 
@@ -712,10 +738,19 @@ static uint32_t dev_mscal_hist[2048];            /* entry points seen, for the l
 
 void pc_scene_dev_mscal(uint32_t pairs)
 {
-    if (pairs == 0 || pairs == 5)
+    static uint32_t model_serial;
+
+    if (pairs == 0 || pairs == 5) {
         pc_scene_dev_mscal_kick++;
-    else
+        pc_gs_vu1_tag = 0;
+    } else {
         pc_scene_dev_mscal_model++;
+        /* the GS stream leaves out what model programs draw (pc_gs_tap.inc) */
+        model_serial = (model_serial + 1) & 0x7FFFFFFFu;
+        if (!model_serial)
+            model_serial = 1;
+        pc_gs_vu1_tag = 0x80000000u | model_serial;
+    }
     dev_mscal_hist[pairs & 2047]++;
 }
 
@@ -729,6 +764,7 @@ void pc_scene_dev_chain(int end, uint32_t start)
         else if ((start & 0x0FE00000u) == 0x00E00000u)
             dev_cur.tick = buffer_tick[1];
         pc_scene_dev_mscal_model = pc_scene_dev_mscal_kick = pc_scene_dev_direct = 0;
+        gstap_chain(0, dev_cur.tick, start);
         return;
     }
     {
@@ -745,6 +781,7 @@ void pc_scene_dev_chain(int end, uint32_t start)
             dev_kicks_last[k] = now;
         }
         dev_cur.present = pc_video_frame_no();
+        gstap_chain(1, dev_cur.tick, dev_cur.chain_start);     /* closes the chain's GS segment */
         if (pc_det_on) {
             /* deterministic test mode: the GIF thread's vertex counts are
              * complete for this chain only once the GS has caught up */
@@ -804,6 +841,13 @@ static void arena_put(uint32_t kind, uint64_t key, uint32_t aux0, const void *a,
     __atomic_store_n(&hdr->arena_head, head + size, __ATOMIC_RELEASE);
     assets_tick++;
     asset_bytes_tick += size;
+}
+
+/* an upload's bytes from the GS stream, once per content */
+static void gs_asset_put(uint64_t key, const void *p, uint32_t n)
+{
+    if (!sent_test_set(key))
+        arena_put(SCN_ASSET_GSDATA, key, 0, p, n, NULL, 0);
 }
 
 /* ---- snapshot ---- */
@@ -1013,6 +1057,7 @@ void pc_scene_flush(int end, const void *packet)
                     resends_deferred++;
                 } else {
                     memset(sent, 0, sizeof(sent));
+                    gstap_forget_sent();
                     last_resend_tick = cur_tick;
                     if (resends_done++ < 20)
                         pc_log("scene capture: reader asked for an asset resend at tick %u", cur_tick);
@@ -1285,6 +1330,11 @@ void pc_scene_flush(int end, const void *packet)
             }
         th->refl_rot_x = reflrot[0];
         th->refl_rot_y = reflrot[1];
+
+        /* v4: the GS segments of the chains finished since the last snapshot */
+        th->off_gs = (uint32_t)(w - pay);
+        th->gs_bytes = gstap_on ? gstap_drain(w, lim - 4096, gs_asset_put) : 0;
+        w += th->gs_bytes;
 
         th->cnt_parts = cnt_parts;
         th->cnt_execprog = cnt_execprog;

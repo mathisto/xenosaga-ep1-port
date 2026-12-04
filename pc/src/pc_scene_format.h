@@ -49,6 +49,15 @@
  *      ScnMiss.what gains 3. Streams of versions 1 and 2 read as version 3
  *      with ScnTickHeader at 192 bytes, ScnInstance at 304 bytes, no
  *      ProReal section, and the new fields 0.
+ *   4  hd-window: the raw GS stream. ScnTickHeader.pad3[0..1] become gs_bytes
+ *      and off_gs: a section of ScnGsSegment records, each the GS work of one
+ *      VIF1 packet chain as the game's GS saw it (every primitive not drawn
+ *      by an nml model program, texture uploads, local copies, CLUT loads,
+ *      display changes, and markers where the model programs ran), in GS
+ *      order. Like ScnDeviceStat it describes a chain an earlier tick built
+ *      (chain_tick). Upload data goes into the arena as SCN_ASSET_GSDATA,
+ *      keyed by content. A version 3 stream reads as version 4 with no GS
+ *      section.
  */
 #ifndef PC_SCENE_FORMAT_H
 #define PC_SCENE_FORMAT_H
@@ -56,13 +65,16 @@
 #include <stdint.h>
 
 #define SCN_MAGIC "XSCNRNG1"
-#define SCN_VERSION 3
+#define SCN_VERSION 4
 
 enum {                          /* ScnRingHeader.writer_flags, ScnTickHeader.flags */
     SCN_WRITER_LOCKSTEP = 1,    /* the writer waits for the reader (see above) */
     SCN_WRITER_DETERMINISTIC = 2,   /* the game runs in deterministic test mode */
-    SCN_WRITER_STABLE_IDS = 4   /* v3: instance_id and draw_id are build-independent (see ScnInstance);
+    SCN_WRITER_STABLE_IDS = 4,  /* v3: instance_id and draw_id are build-independent (see ScnInstance);
                                    without it they hash host addresses and hold within one build only */
+    SCN_WRITER_WIDESCREEN = 8   /* v4: XENO_PC_WIDESCREEN: the camera's frustum is 4/3 wider, so the
+                                   projection squeezes a 16:9 view into the 512-pixel frame, and the GS
+                                   squeezes most 2D to match (ScnGsState SCN_GSF_SQUEEZED) */
 };
 
 typedef struct ScnRingHeader {
@@ -101,6 +113,7 @@ enum {
     SCN_ASSET_BLOCK = 1,    /* NmlModelBlock header (0x190 bytes) + its VIF stream */
     SCN_ASSET_MODEL = 2,    /* NmlModel header (0xb0) + block offsets + matrix table as on disc */
     SCN_ASSET_TEXTURE = 3,  /* an XTX texture set, whole */
+    SCN_ASSET_GSDATA = 4,   /* v4: the bytes of a GS host-to-local upload (ScnGsUpload names it) */
     SCN_ASSET_PAD = 0xFFFF  /* filler up to the arena's end; skip to the start */
 };
 
@@ -168,8 +181,10 @@ typedef struct ScnTickHeader {
                                            material flag 0x2000 (nmlPacketAddReflRot type 2):
                                            RotY(refl_rot_y) then RotX(refl_rot_x), rows 0-2 at
                                            VU1 1004; other reflecting materials use identity */
-    uint32_t pad3[12];
-} ScnTickHeader;                /* v3: 256 bytes */
+    /* v4 */
+    uint32_t gs_bytes, off_gs;          /* +208 the GS section: ScnGsSegment records, gs_bytes in all */
+    uint32_t pad3[10];
+} ScnTickHeader;                /* v3, v4: 256 bytes */
 
 typedef struct ScnView {
     uint32_t viewport;          /* 0 main, 1..3 sub-windows */
@@ -313,5 +328,115 @@ typedef struct ScnProReal {
     uint64_t texture_key;       /* SCN_ASSET_TEXTURE key when param's texture is an XTX set, else 0 */
     uint8_t param[0x1d0];
 } ScnProReal;                   /* 480 bytes */
+
+/* ---- v4: the raw GS stream (pc/src/pc_gs_tap.inc) ----
+ *
+ * A GS segment is everything the game's GS did for one VIF1 packet chain (and
+ * what reached it between that chain's end and the next chain's start: GIF
+ * DMA, display readouts), in the order the GS did it, minus the vertex data
+ * of nml model programs (the renderer draws those from the scene snapshot).
+ * A segment is a ScnGsSegment header and `records` records, each starting
+ * with a ScnGsRec; `size` is the header and its records in bytes, a multiple
+ * of 4. Vertices are after the GS's own set-up: window coordinates (pixels,
+ * XYOFFSET removed) and, in widescreen, after the 2D squeeze. */
+enum {                          /* ScnGsRec.kind */
+    SCN_GS_STATE = 1,           /* ScnGsState: the drawing state of the primitives that follow */
+    SCN_GS_PRIM = 2,            /* ScnGsPrim + count ScnGsVertex: primitives of one type */
+    SCN_GS_UPLOAD = 3,          /* ScnGsUpload: a host-to-local transfer, its bytes an arena asset */
+    SCN_GS_COPY = 4,            /* ScnGsCopy: a local-to-local transfer */
+    SCN_GS_CLUT = 5,            /* ScnGsClut: a CLUT load (TEX0 or TEX2 write with CLD) */
+    SCN_GS_MODEL = 6,           /* ScnGsModel: nml model programs drew here */
+    SCN_GS_DISPLAY = 7,         /* ScnGsDisplay: the display registers at a vsync readout */
+    SCN_GS_RESET = 8            /* GIF reset (no payload) */
+};
+
+typedef struct ScnGsSegment {
+    char magic[4];              /* "GSEG" */
+    uint32_t size;              /* header + records, bytes */
+    uint32_t chain_tick;        /* recorder tick that built the chain (0 = unknown) */
+    uint32_t chain_start;       /* the chain's first tag address */
+    uint32_t serial;            /* segments since capture began */
+    uint32_t records;
+    uint32_t flags;             /* 1: records were dropped (the segment outgrew its buffer) */
+    uint32_t model_progs;       /* nml model programs that drew in this chain */
+} ScnGsSegment;                 /* 32 bytes */
+
+typedef struct ScnGsRec {
+    uint16_t kind;              /* SCN_GS_* */
+    uint16_t pad;
+    uint32_t size;              /* this record with its payload, bytes (multiple of 4) */
+} ScnGsRec;                     /* 8 bytes */
+
+enum {                          /* ScnGsState.flags */
+    SCN_GSF_IIP = 1, SCN_GSF_TME = 2, SCN_GSF_FGE = 4, SCN_GSF_ABE = 8, SCN_GSF_FST = 0x10,
+    SCN_GSF_CTXT = 0x20, SCN_GSF_LINEAR = 0x40, SCN_GSF_COLCLAMP = 0x80, SCN_GSF_PABE = 0x100,
+    SCN_GSF_FBA = 0x200, SCN_GSF_ZTE = 0x400, SCN_GSF_ZMSK = 0x800, SCN_GSF_ATE = 0x1000,
+    SCN_GSF_DATE = 0x2000, SCN_GSF_DATM = 0x4000, SCN_GSF_TCC = 0x8000, SCN_GSF_AEM = 0x10000,
+    SCN_GSF_SQUEEZED = 0x20000  /* widescreen: the GS squeezed this 2D by 3/4 about the centre */
+};
+
+typedef struct ScnGsState {     /* the GS's DrawState for the primitives that follow (decoded) */
+    ScnGsRec r;
+    uint32_t flags;             /* SCN_GSF_* */
+    uint32_t fbp, fbw, fpsm, fbmsk;     /* FRAME: base in blocks (FBP x 32), width in 64 px */
+    uint32_t zbp, zpsm, ztst;           /* ZBUF base in blocks, PSM (0x30..0x3A), TEST.ZTST */
+    uint32_t atst, aref, afail;
+    uint32_t a_a, a_b, a_c, a_d, a_fix; /* ALPHA */
+    uint32_t tfx;
+    uint32_t tbp, tbw, tpsm, tw, th;    /* texture base (blocks), width (64 px), PSM, size */
+    uint32_t cbp, cpsm, csm, csa;       /* CLUT fields of TEX0 */
+    uint32_t wms, wmt, minu, maxu, minv, maxv;  /* CLAMP (after any widescreen narrowing) */
+    uint32_t ta0, ta1;                  /* TEXA */
+    uint32_t fogcol;
+    int32_t scx0, scx1, scy0, scy1;     /* SCISSOR (after any widescreen narrowing) */
+    uint32_t prim;              /* the PRIM bits in force (for reference) */
+    uint64_t tex0;              /* TEX0 as written (the CLUT and texture fields above come from it) */
+} ScnGsState;                   /* 176 bytes */
+
+typedef struct ScnGsVertex {
+    float x, y;                 /* window coordinates, pixels (12.4 GS units / 16, XYOFFSET removed) */
+    uint32_t z;                 /* GS Z (32-bit as kicked) */
+    uint8_t r, g, b, a;         /* RGBAQ colour */
+    float s, t, q;              /* STQ, or with FST: U, V in texels and q = 1 */
+    uint32_t f;                 /* fog value (FOG / XYZF) */
+} ScnGsVertex;                  /* 32 bytes */
+
+typedef struct ScnGsPrim {
+    ScnGsRec r;
+    uint32_t type;              /* 0 point, 1 line, 3 triangle, 6 sprite */
+    uint32_t count;             /* vertices that follow: 1, 2 or 3 per primitive */
+} ScnGsPrim;                    /* 16 bytes, then count ScnGsVertex */
+
+typedef struct ScnGsUpload {
+    ScnGsRec r;
+    uint32_t dbp, dbw, dpsm, dsx, dsy, w, h;    /* BITBLTBUF destination, TRXPOS, TRXREG */
+    uint32_t bytes;             /* data bytes (fewer than w x h x bpp when the transfer was cut short) */
+    uint32_t flags;             /* 1: a full-frame 4:3 picture the GS squeezes in widescreen */
+    uint32_t pad;
+    uint64_t key;               /* SCN_ASSET_GSDATA key (XXH3-64 of the bytes) */
+} ScnGsUpload;                  /* 56 bytes */
+
+typedef struct ScnGsCopy {
+    ScnGsRec r;
+    uint64_t bitbltbuf, trxpos, trxreg;
+} ScnGsCopy;                    /* 32 bytes */
+
+typedef struct ScnGsClut {
+    ScnGsRec r;
+    uint64_t tex0, texclut;
+} ScnGsClut;                    /* 24 bytes */
+
+typedef struct ScnGsModel {
+    ScnGsRec r;
+    uint32_t progs;             /* nml model programs that drew since the last record */
+    uint32_t prims;             /* their primitives */
+    uint32_t fbp, fbw, fpsm, zbp;   /* FRAME and ZBUF of the last of them */
+    int32_t scx0, scx1, scy0, scy1;
+} ScnGsModel;                   /* 48 bytes */
+
+typedef struct ScnGsDisplay {
+    ScnGsRec r;
+    uint64_t pmode, dispfb, display;
+} ScnGsDisplay;                 /* 32 bytes */
 
 #endif

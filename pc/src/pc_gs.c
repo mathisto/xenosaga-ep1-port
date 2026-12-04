@@ -1131,6 +1131,21 @@ typedef struct {
     GsVertex v[3];
 } GsCmd;
 
+/* The raw GS stream for the HD renderer (pc_gs_tap.inc, included at the end
+ * of this file): the GIF thread reports what it draws, uploads and copies. */
+#include "pc_scene_format.h"
+extern int gstap_on;
+uint32_t pc_gs_vu1_tag;     /* device thread: the VU1 program kicking now (pc_scene_dev_mscal) */
+static void tap_entry(uint32_t tag);
+static void tap_prim(const GsCmd *cmd, int n, int squeezed);
+static void tap_upload_begin(const TrxState *t, uint32_t expected, int ws);
+static void tap_upload_data(const uint8_t *p, uint32_t bytes);
+static void tap_copy(uint64_t bitbltbuf, uint64_t trxpos, uint64_t trxreg);
+static void tap_clut(uint64_t tex0, uint64_t texclut);
+static void tap_display(uint64_t pmode, uint64_t dispfb, uint64_t display);
+static void tap_reset(void);
+static void tap_chain_mark(int end, uint32_t tick, uint32_t start);
+
 /* GS on the GPU (pc_gs_gl.inc, included at the end of this file): the front
  * end calls these when gs_gl is set; gs_sw_off skips the software GS. */
 extern int gs_gl, gs_sw_off;
@@ -2100,7 +2115,7 @@ static void submit_draw(int type, const GsVertex *a, const GsVertex *b, const Gs
 {
     GsCmd *cmd = cmd_alloc();
     float y0 = a->y, y1 = a->y;
-    int n = type == 0 ? 1 : (type == 1 || type == 6) ? 2 : 3, k;
+    int n = type == 0 ? 1 : (type == 1 || type == 6) ? 2 : 3, k, squeezed = 0;
     const GsVertex *vs[3] = { a, b, c };
 
     {   /* debugging: XENO_PC_DEBUG_NOFADE drops full-screen untextured blended sprites */
@@ -2130,14 +2145,22 @@ static void submit_draw(int type, const GsVertex *a, const GsVertex *b, const Gs
         if (vs[k]->y < y0) y0 = vs[k]->y;
         if (vs[k]->y > y1) y1 = vs[k]->y;
     }
-    if (pc_widescreen)
+    if (pc_widescreen) {
+        float x_before[3] = { cmd->v[0].x, cmd->v[1].x, cmd->v[2].x };
+
         ws_squeeze(cmd, n);
+        for (k = 0; k < n; k++)
+            if (cmd->v[k].x != x_before[k])
+                squeezed = 1;
+    }
     cmd->ymin = ifloor(y0);
     cmd->ymax = iceil(y1);
     if (cmd->ymin < cmd->st.scy0) cmd->ymin = cmd->st.scy0;
     if (cmd->ymax > cmd->st.scy1) cmd->ymax = cmd->st.scy1;
     if (cmd->ymin > cmd->ymax)
         return;     /* nothing visible: not submitted */
+    if (gstap_on)
+        tap_prim(cmd, n, squeezed);
     if (gs_trace_draws > 0) {
         gs_trace_draws--;
         pc_log("draw p%d t%d ctx%d fbp %u fbw %u psm %x msk %08x | z %d/%d zbp %u zmsk %d | tme %d tfx %d abe %d (%u%u%u%u fix %u) ate %d atst %d aref %d afail %d date %d/%d fba %d tcc %d | "
@@ -2202,6 +2225,8 @@ static void submit_clut(uint64_t tex0)
 
     if (cld == 0 || !psm_is_indexed(BITS(tex0, 20, 6)))
         return;
+    if (gstap_on)
+        tap_clut(tex0, r_texclut);
     if (gs_gl) {
         int made = gsgl_clut(tex0, r_texclut);
 
@@ -2319,6 +2344,8 @@ static void trx_start(void)
         ptrx.active = 1;
         /* full-frame pictures: squeezed in widescreen, or swapped (pc_fbimg.c) */
         ptrx.ws = ws_transfer_is_4x3(&ptrx.st) && (pc_widescreen || pc_fbimg_any());
+        if (gstap_on)
+            tap_upload_begin(&ptrx.st, ptrx.expected, ptrx.ws);
         if (gs_gl)
             gsgl_trx_begin(&ptrx.st, ptrx.ws);
         ptrx.direct = !nworkers || !arena || ptrx.expected > ARENA_SIZE / 4;
@@ -2342,6 +2369,8 @@ static void trx_start(void)
     } else if (dir == 2) {  /* local -> local, in order on the workers */
         GsCmd *cmd;
 
+        if (gstap_on)
+            tap_copy(r_bitbltbuf, r_trxpos, r_trxreg);
         if (gs_gl)
             gsgl_copy(r_bitbltbuf, r_trxpos, r_trxreg);
         if (gs_sw_off)
@@ -2364,6 +2393,8 @@ static void trx_data(const uint8_t *p, uint32_t bytes)
 
     if (!ptrx.active)
         return;
+    if (gstap_on)
+        tap_upload_data(p, bytes);
     if (gs_gl) {
         gsgl_trx_data(p, bytes);
         if (gs_sw_off) {
@@ -2804,12 +2835,13 @@ int gs_capture_take(const uint32_t **pixels, int *w, int *h)
 #define GQ_RESET 4                         /* header path value: reset every GIF path */
 #define GQ_CAPTURE 5                       /* header path value: snapshot the displayed buffer */
 #define GQ_MEMSYNC 6                       /* header path value: GL local memory -> gs_mem (recording) */
+#define GQ_TAP 7                           /* header path value: GS stream chain marker (pc_gs_tap.inc) */
 static uint64_t (*gq)[2];
 static volatile unsigned int gq_w, gq_r;    /* in quadwords */
 static volatile int gq_sleeping;
 static int gif_threaded;
 
-static void gq_put(const void *q, uint32_t count, int path)
+static void gq_put(const void *q, uint32_t count, int path, uint32_t tag)
 {
     const uint64_t *src = q;
     uint32_t done = 0;
@@ -2828,7 +2860,7 @@ static void gq_put(const void *q, uint32_t count, int path)
             pc_tsc_gqfull += __builtin_ia32_rdtsc() - t0;
         }
         w = gq_w;
-        gq[w % GQ_QWORDS][0] = (uint64_t)path;
+        gq[w % GQ_QWORDS][0] = (uint64_t)(uint32_t)path | (uint64_t)tag << 32;
         gq[w % GQ_QWORDS][1] = n;
         w++;
         {   /* at most two runs (the ring wraps) */
@@ -2844,6 +2876,14 @@ static void gq_put(const void *q, uint32_t count, int path)
             futex_wake_all(&gq_w);
         done += n;
     }
+}
+
+/* one special entry with a payload quadword (a, b) */
+static void gq_put_special(int path, uint64_t a, uint64_t b)
+{
+    uint64_t q[2] = { a, b };
+
+    gq_put(q, 1, path, 0);
 }
 
 static void *gif_thread_main(void *arg)
@@ -2877,11 +2917,22 @@ static void *gif_thread_main(void *arg)
         }
         idle = 0;
         while (r != w) {
-            int path = (int)gq[r % GQ_QWORDS][0];
+            int path = (int)(uint32_t)gq[r % GQ_QWORDS][0];
+            uint32_t tag = (uint32_t)(gq[r % GQ_QWORDS][0] >> 32);
             uint32_t n = (uint32_t)gq[r % GQ_QWORDS][1], k;
 
             r++;
+            if (path == GQ_TAP) {
+                uint64_t a = gq[r % GQ_QWORDS][0], b = gq[r % GQ_QWORDS][1];
+
+                r += n;
+                tap_chain_mark((int)b, (uint32_t)a, (uint32_t)(a >> 32));
+                __atomic_store_n(&gq_r, r, __ATOMIC_RELEASE);
+                continue;
+            }
             if (path == GQ_RESET) {
+                if (gstap_on)
+                    tap_reset();
                 memset(gif, 0, sizeof(gif));
                 __atomic_store_n(&gq_r, r, __ATOMIC_RELEASE);
                 continue;
@@ -2898,10 +2949,14 @@ static void *gif_thread_main(void *arg)
                 uint64_t display = gq[(r + 1) % GQ_QWORDS][0];
 
                 r += n;
+                if (gstap_on)
+                    tap_display(pmode, dispfb, display);
                 gs_capture_now(pmode, dispfb, display);
                 __atomic_store_n(&gq_r, r, __ATOMIC_RELEASE);
                 continue;
             }
+            if (gstap_on)
+                tap_entry(tag);
             /* contiguous runs are parsed in place; the ring wrap splits them */
             for (k = 0; k < n;) {
                 uint32_t pos = r % GQ_QWORDS, run = n - k;
@@ -2940,6 +2995,8 @@ void gif_reset_paths(void)
         if (__atomic_load_n(&gq_sleeping, __ATOMIC_SEQ_CST))
             futex_wake_all(&gq_w);
     } else {
+        if (gstap_on)
+            tap_reset();
         memset(gif, 0, sizeof(gif));
     }
 }
@@ -2964,6 +3021,8 @@ void gs_capture_request(uint64_t pmode, uint64_t dispfb, uint64_t display)
         if (__atomic_load_n(&gq_sleeping, __ATOMIC_SEQ_CST))
             futex_wake_all(&gq_w);
     } else {
+        if (gstap_on)
+            tap_display(pmode, dispfb, display);
         gs_capture_now(pmode, dispfb, display);
     }
 }
@@ -3104,10 +3163,15 @@ void gif_transfer(int path, const void *data, uint32_t count)
 {
     if (rec_file)
         rec_put(REC_GIF, (uint32_t)path, data, count);
-    if (gif_threaded)
-        gq_put(data, count, path);
-    else
+    uint32_t tag = path == 1 ? pc_gs_vu1_tag : 0;    /* which VU1 program kicked it */
+
+    if (gif_threaded) {
+        gq_put(data, count, path, tag);
+    } else {
+        if (gstap_on)
+            tap_entry(tag);
         gif_transfer_now(path, data, count);
+    }
 }
 
 /* Reads a w x h rectangle of a frame buffer as RGBA (alpha forced opaque). */
@@ -3266,3 +3330,4 @@ int gs_workers(void)
 }
 
 #include "pc_gs_gl.inc"
+#include "pc_gs_tap.inc"

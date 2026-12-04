@@ -62,6 +62,8 @@ def section_diff(a, b, host=None):
                 break
     if a.matrix.tobytes() != b.matrix.tobytes():
         out.append('matrix pool differs')
+    if a.gs != b.gs:    # v4: the raw GS stream, byte for byte
+        out.append(f'gs section differs ({len(a.gs)} vs {len(b.gs)} bytes)')
     return out
 
 

@@ -25,7 +25,7 @@ import scene_lib as sl  # noqa: E402
 ORDER = (('views', 'off_views', 'n_views'), ('inst', 'off_inst', 'n_inst'), ('matrix', 'off_matrix', 'n_matrix'),
          ('draws', 'off_draw', 'n_draw'), ('lights', 'off_light', 'n_light'), ('fogs', 'off_fog', 'n_fog'),
          ('misses', 'off_miss', 'n_miss'), ('device', 'off_device', 'n_device'), ('raw', 'off_raw', 'n_raw'),
-         ('proreal', 'off_proreal', 'n_proreal'))
+         ('proreal', 'off_proreal', 'n_proreal'), ('gs', 'off_gs', 'gs_bytes'))
 
 
 def keyframe(t, tables):
@@ -42,13 +42,13 @@ def keyframe(t, tables):
     parts = {'views': t.views.tobytes(), 'inst': inst.tobytes(), 'matrix': mat.tobytes(),
              'draws': t.draws.tobytes(), 'lights': t.lights.tobytes(), 'fogs': t.fogs.tobytes(),
              'misses': t.misses.tobytes(), 'device': t.device.tobytes(), 'raw': t.raw.tobytes(),
-             'proreal': t.proreal.tobytes()}
+             'proreal': t.proreal.tobytes(), 'gs': bytes(t.gs)}
     h['n_matrix'] = len(mat)
     h['delta_base_seq'] = np.uint64(0xFFFFFFFFFFFFFFFF)
     pos = harr.itemsize
     body = b''
     for name, off, _ in ORDER:
-        if off not in harr.dtype.names:     # v1/v2: no ProReal section
+        if off not in harr.dtype.names:     # v1/v2: no ProReal section; v1-v3: no GS section
             continue
         h[off] = pos
         body += parts[name]
