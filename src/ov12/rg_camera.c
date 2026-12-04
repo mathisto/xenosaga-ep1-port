@@ -231,6 +231,22 @@ static int _IsActionDash(RgCamera *camera)
     return _CheckBit(camera->actionFlags, RG_CAMERA_ACTION_DASH);
 }
 
+/*
+ * Defined void, yet it is a timer predicate (int (*)(RgCamera *), the table
+ * below) whose result _PreJobVer3Timer tests: on the PS2 the result register
+ * still holds RgDrawViewIsPointInView's answer. On the PC that held only
+ * while the compiler happened to leave it in %eax, so the PC build returns it.
+ */
+#ifdef XENO_PC
+static int _IsActionTargetInScrn(RgCamera *camera)
+{
+    RgVector position;
+
+    __RgGeomPointGetPos(camera->enemy, position, cameraSourcePath, 220);
+    return RgDrawViewIsPointInView(RgDrawStudioGetView(camera->studio), position,
+                                   0.0f);
+}
+#else
 static void _IsActionTargetInScrn(RgCamera *camera)
 {
     RgVector position;
@@ -239,6 +255,7 @@ static void _IsActionTargetInScrn(RgCamera *camera)
     RgDrawViewIsPointInView(RgDrawStudioGetView(camera->studio), position,
                             0.0f);
 }
+#endif
 
 static int _IsActionTrue(RgCamera *camera)
 {

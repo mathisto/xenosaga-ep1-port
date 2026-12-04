@@ -124,7 +124,16 @@ extern void objExecSub(XglTaskScheduler *manager);
 
 void objExec2(void);
 
+/*
+ * objEntry is defined void, but unitCreate uses its result: on the PS2 the
+ * result register still holds the task objEntrySub returned. The PC build
+ * returns it explicitly (see obj.c).
+ */
+#ifdef XENO_PC
+ObjectTask *objEntry(ObjectSchedulerCallback schedulerCallback);
+#else
 void objEntry(ObjectSchedulerCallback schedulerCallback);
+#endif
 
 ObjectTask *objEntry2(ObjectSchedulerCallback schedulerCallback, ObjectTaskCallback callback);
 

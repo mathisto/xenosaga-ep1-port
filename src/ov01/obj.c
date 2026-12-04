@@ -92,9 +92,21 @@ void objExec2(void) {
     }
 }
 
+/*
+ * Defined void (the original ends in a tail jump to objEntrySub), yet
+ * unitCreate takes the new task from it: on the PS2 the result register still
+ * holds objEntrySub's task. On the PC nothing guarantees %eax keeps it, so
+ * the PC build returns it explicitly.
+ */
+#ifdef XENO_PC
+ObjectTask *objEntry(ObjectSchedulerCallback schedulerCallback) {
+    return objEntrySub(&taskMan, schedulerCallback, 0);
+}
+#else
 void objEntry(ObjectSchedulerCallback schedulerCallback) {
     objEntrySub(&taskMan, schedulerCallback, 0);
 }
+#endif
 
 ObjectTask *objEntry2(ObjectSchedulerCallback schedulerCallback, ObjectTaskCallback callback) {
     ObjectTask *task;

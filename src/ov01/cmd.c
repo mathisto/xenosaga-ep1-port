@@ -1183,9 +1183,24 @@ int cmdThinkset(ThinkProcess *proc)
     return result;
 }
 
-void cmdThinkset2(ThinkProcess *proc)
+/*
+ * cmdThinkset2, cmdAtktblSort and cmdAtktblSortRev are defined void and end
+ * by calling their worker. thinkExecSub calls them through cmdTbl and acts on
+ * the result (2 waits and rewinds the program counter): on the PS2 the result
+ * register still holds the worker's result. On the PC that held only while
+ * the compiler happened to leave it in %eax, so the PC build returns it.
+ */
+#ifdef XENO_PC
+#define THINK_TAIL_HANDLER int
+#define THINK_TAIL_RETURN return
+#else
+#define THINK_TAIL_HANDLER void
+#define THINK_TAIL_RETURN
+#endif
+
+THINK_TAIL_HANDLER cmdThinkset2(ThinkProcess *proc)
 {
-    cmdThinksetSub(proc);
+    THINK_TAIL_RETURN cmdThinksetSub(proc);
 }
 
 extern const char cmdTHINKSETErrTgtText[];
@@ -1785,16 +1800,16 @@ int cmdAtkset(ThinkProcess *proc)
     return 0;
 }
 
-void cmdAtktblSort(ThinkProcess *proc)
+THINK_TAIL_HANDLER cmdAtktblSort(ThinkProcess *proc)
 {
     proc->sortMode = 0;
-    cmdAtktblSortSub(proc);
+    THINK_TAIL_RETURN cmdAtktblSortSub(proc);
 }
 
-void cmdAtktblSortRev(ThinkProcess *proc)
+THINK_TAIL_HANDLER cmdAtktblSortRev(ThinkProcess *proc)
 {
     proc->sortMode = 1;
-    cmdAtktblSortSub(proc);
+    THINK_TAIL_RETURN cmdAtktblSortSub(proc);
 }
 
 /*
