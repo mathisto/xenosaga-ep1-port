@@ -1144,6 +1144,18 @@ void FileAutoSave(void)
 extern int pc_mc_autosave_on;
 extern void pc_mc_set_autosave(int on);
 static const char autosaveDeviceText[] = "Autosaves";
+/* The load screen's wording for it, after the card strings. */
+static const char autosavePathText[] = "/Autosaves";
+static const char autosaveCheckingText[] = "Checking Autosaves.";
+static const char autosaveLoadPromptText[] = "Load selected data from Autosaves.";
+static const char autosaveLoadingText[] = "Loading from Autosaves.";
+
+/* Loading from the Autosaves device: memory card 1 pointed at the autosave folder. */
+static int pcAutosaveLoad(void)
+{
+    return pc_mc_autosave_on && FileWork->text_index == FILE_MODE_LOAD && !FileWork->use_hdd &&
+           FileWork->card_number == 0;
+}
 #endif
 
 char *FileSlotNameGet(int slot)
@@ -1218,6 +1230,15 @@ static void MenuFilePas(TskObject *task, void *data)
         slide_target = -16;
         for (i = 0; i < FILE_PAS_MESSAGES; ++i)
             targets[i] = FILE_PAS_X_HIDDEN;
+#ifdef XENO_PC
+        /* the banner names the Autosaves device, not the card it borrows */
+        {
+            const char *card1 = pcAutosaveLoad() ? autosavePathText : MenuFileMemoryCardSlot1Path;
+
+            if (work->messages[FILE_PAS_CARD].text != card1)
+                eMessageTextChange(&work->messages[FILE_PAS_CARD], card1);
+        }
+#endif
         switch (FileWork->state) {
         case FILE_STATE_SELECT_DEVICE:
         case FILE_STATE_CARD_UNFORMATTED:
@@ -1391,6 +1412,10 @@ static void MenuFileInfo(TskObject *task, void *data)
                     eMessageCpy(view->text, operation_text.text[2]);
                     eMessageCat(FileSlotNameGet(FILE_DEVICE_HDD));
                     eMessageCat(operation_text.text[1]);
+#ifdef XENO_PC
+                } else if (pcAutosaveLoad()) {
+                    eMessageCpy(view->text, autosaveCheckingText);
+#endif
                 } else {
                     eMessageCpy(view->text, operation_text.text[2]);
                     eMessageCat(FileSlotNameGet(FileWork->card_number));
@@ -1445,6 +1470,10 @@ static void MenuFileInfo(TskObject *task, void *data)
                         eMessageCpy(view->text, slot_text.text[2]);
                         eMessageCat(FileSlotNameGet(FILE_DEVICE_HDD));
                         eMessageCat(periodText);
+#ifdef XENO_PC
+                    } else if (pcAutosaveLoad()) {
+                        eMessageCpy(view->text, autosaveLoadPromptText);
+#endif
                     } else {
                         eMessageCpy(view->text, slot_text.text[0]);
                         eMessageCat(FileSlotNameGet(FileWork->card_number));
@@ -1464,6 +1493,10 @@ static void MenuFileInfo(TskObject *task, void *data)
                         eMessageCpy(view->text, confirmation_text.text[5]);
                     eMessageCat(FileSlotNameGet(FILE_DEVICE_HDD));
                     eMessageCat(confirmation_text.text[6]);
+#ifdef XENO_PC
+                } else if (pcAutosaveLoad()) {
+                    eMessageCpy(view->text, autosaveLoadingText);
+#endif
                 } else {
                     if (FileWork->text_index == FILE_MODE_SAVE)
                         eMessageCpy(view->text, confirmation_text.text[7]);
