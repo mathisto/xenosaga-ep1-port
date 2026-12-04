@@ -74,6 +74,8 @@ typedef struct Disc {
 } Disc;
 
 int disc_open(Disc *d, const char *path, char *err, size_t errsize);  /* 0 = ok and it is the game */
+/* SHA-256 of the six EE files against config/originals.json; 0 = the retail NTSC-U disc. */
+int disc_verify(Disc *d, char *err, size_t errsize);
 void disc_close(Disc *d);
 int disc_read(Disc *d, uint64_t offset, void *buf, size_t n);         /* 0 = ok */
 /* Copies SYSTEM.CNF, SLUS_204.69, OV*.OVL and IOP/ into out_dir. */
@@ -98,6 +100,26 @@ typedef struct ConvStatus {
 void conv_status(Conv *c, ConvStatus *s);
 void conv_free(Conv *c);    /* cancels and waits for running jobs */
 int conv_ffmpeg_works(const char *ffmpeg);
+
+/* ---- hdprep.c: the HD package's first-run steps ---- */
+typedef struct HdPrep HdPrep;
+typedef struct HdPrepStatus {
+    int started, finished, failed;
+    double fraction;            /* 0..1 over the steps planned */
+    char what[200];             /* the renderer's current step */
+    char error[300];
+    unsigned seconds;
+} HdPrepStatus;
+int hdprep_text_ready(const char *root);   /* <root>/hd-text/c1, c2, c3 exist */
+int hdprep_tex_ready(const char *root);    /* <root>/hd-tex/pack.json exists */
+/* Plans the steps still missing in <root>: HD text always, the texture pack when want_tex. */
+HdPrep *hdprep_plan(const char *xrender, const char *iso, const char *root, int want_tex, const char *log);
+int hdprep_missing(const HdPrep *h);
+void hdprep_start(HdPrep *h);
+void hdprep_status(HdPrep *h, HdPrepStatus *s);
+void hdprep_free(HdPrep *h);    /* cancels (kills the running step) and waits */
+/* "xrender gpu-check": 1 when this PC can run the HD renderer; msg gets the adapter or the reason. */
+int hd_gpu_check(const char *xrender, char *msg, size_t n);
 
 /* PS2 ADPCM (the SPU2's 16-byte frames of 28 samples) into s16. */
 typedef struct AdpcmState { int h1, h2, ended; } AdpcmState;

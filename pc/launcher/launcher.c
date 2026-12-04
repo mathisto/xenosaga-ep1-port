@@ -28,6 +28,19 @@
  * xrender.exe, as --hd-tex when that folder exists (the renderer's
  * tools/phase5/build_pack.py builds it from the player's own disc).
  *
+ * First run of the HD package (hdprep.c): after the conversion, xrender
+ * builds the HD text styles (hd-text) and the HD texture pack (hd-tex, when
+ * hd_tex=1) from the disc into the launcher's folder (or the data folder when
+ * that is not writable); "xrender gpu-check" decides first whether this PC can
+ * run the HD renderer at all, and when it cannot the HD window stays off and
+ * says why. The disc image is checked against config/originals.json (the
+ * six EE files' SHA-256) before anything is copied or converted.
+ *
+ * --prepare runs the first-run steps without a window and exits: the disc
+ * check, the loose files, the conversion and the HD steps, with progress on
+ * stdout ("convert ...", "hd ...", then "done" or "error ..."); exit 0 when
+ * all of it is in place. With --hd it includes the HD steps.
+ *
  * Shared conversions: launcher.ini's shared_mods=<another install's mods
  * folder> (relative to the launcher's folder, or absolute) is used read-only
  * when its Original folder already holds every converted movie and track:
@@ -114,7 +127,7 @@ static void load_settings(void)
     set.aspect = -1;            /* none in the file: the screen's own, or widescreen= below */
     set.hud_edges = 0;
     set.scale = 0;              /* chosen from the display below */
-    set.hd = 0;
+    set.hd = -1;                /* none in the file: on when the HD renderer is there */
     set.disc[0] = 0;
     set.shared_mods[0] = 0;
     snprintf(set.hd_text, sizeof(set.hd_text), "c1");
@@ -1039,6 +1052,12 @@ static int choose_disc(const char *why)
 static Conv *conv;
 static int setup_state;         /* 0 nothing to do, 1 converting, 2 done this run, 3 failed */
 static char setup_msg[300];
+static HdPrep *hdprep;          /* the HD text and texture steps (after the conversion) */
+static int hd_gpu = -1;         /* xrender gpu-check: -1 not run, 0 failed, 1 fine */
+static char hd_gpu_msg[300];
+static char hd_root[LP_PATH], hd_log[LP_PATH];
+static int headless;            /* --prepare: no window */
+static int hd_available(void);
 static Uint32 setup_start;
 
 static int read_source(const char *dir, char *out, size_t size)
@@ -1093,6 +1112,28 @@ static int shared_check(const DiscFile *files, int n)
     return 1;
 }
 
+/* The HD package's checks and steps: whether this PC can run the HD renderer, then the HD
+ * text and texture builds still missing (hdprep.c). Only with the HD window on. */
+static void plan_hd(void)
+{
+    char xr[LP_PATH + 16];
+
+    hdprep_free(hdprep);
+    hdprep = NULL;
+    if (!hd_available() || set.hd != 1)
+        return;
+    snprintf(xr, sizeof(xr), "%s\\xrender.exe", exe_dir);
+    if (hd_gpu < 0)
+        hd_gpu = hd_gpu_check(xr, hd_gpu_msg, sizeof(hd_gpu_msg));
+    if (!hd_gpu)
+        return;
+    hdprep = hdprep_plan(xr, set.disc, hd_root, set.hd_tex, hd_log);
+    if (hdprep_missing(hdprep) && setup_state != 1) {
+        setup_state = 1;
+        setup_start = SDL_GetTicks();
+    }
+}
+
 /* Copies the loose files when needed and plans the conversion. Returns 0 on success. */
 static int prepare(char *err, size_t errsize)
 {
@@ -1103,17 +1144,28 @@ static int prepare(char *err, size_t errsize)
 
     conv_free(conv);
     conv = NULL;
+    hdprep_free(hdprep);
+    hdprep = NULL;
     setup_state = 0;
     setup_msg[0] = 0;
     if (disc_open(&d, set.disc, err, errsize) != 0)
         return -1;
+    if (disc_verify(&d, err, errsize) != 0) {     /* a bad rip or a modified image: say so before any work */
+        disc_close(&d);
+        return -1;
+    }
     if (!read_source(extract_dir, src, sizeof(src)) || strcmp(src, set.disc) != 0) {
         char p[LP_PATH];
         FILE *f;
 
-        background();
-        header("Reading the game files from the disc\xe2\x80\xa6");
-        present();
+        if (headless) {
+            printf("extract Reading the game files from the disc\n");
+            fflush(stdout);
+        } else {
+            background();
+            header("Reading the game files from the disc\xe2\x80\xa6");
+            present();
+        }
         if (disc_extract_loose(&d, extract_dir, err, errsize) != 0) {
             disc_close(&d);
             return -1;
@@ -1132,6 +1184,7 @@ static int prepare(char *err, size_t errsize)
     }
     if (shared_check(files, n)) {      /* another install's conversions, read-only */
         free(files);
+        plan_hd();
         return 0;
     }
     conv = conv_plan(set.disc, files, n, mods_dir, ffmpeg_cmd, log_path);
@@ -1152,7 +1205,37 @@ static int prepare(char *err, size_t errsize)
         setup_start = SDL_GetTicks();
         conv_start(conv, lp_cpus() >= 8 ? 4 : lp_cpus() >= 4 ? 3 : 2);
     }
+    plan_hd();
     return 0;
+}
+
+/* Moves the first-run steps along: the HD steps start when the conversion is done; setup
+ * ends when both are. Called from the options loop and from --prepare. */
+static void setup_poll(void)
+{
+    if (setup_state != 1)
+        return;
+    if (conv) {
+        ConvStatus s;
+
+        conv_status(conv, &s);
+        if (!s.finished && conv_missing(conv) > 0)
+            return;
+        if (s.failed)
+            snprintf(setup_msg, sizeof(setup_msg), "%d failed", s.failed);
+    }
+    if (hdprep_missing(hdprep)) {
+        HdPrepStatus h;
+
+        hdprep_status(hdprep, &h);
+        if (!h.started) {
+            hdprep_start(hdprep);
+            return;
+        }
+        if (!h.finished)
+            return;
+    }
+    setup_state = 2;
 }
 
 static void mods_readme(void)
@@ -1228,11 +1311,41 @@ static void draw_setup_panel(float x, float y, float w)
     char line[200];
     float bar;
 
-    if (!conv || setup_state == 0)
+    HdPrepStatus h;
+
+    hdprep_status(hdprep, &h);
+    if ((!conv && !hdprep) || setup_state == 0)
         return;
     if (setup_state == 3) {
         text(x, y, 24, 1, C_WARN, LEFT, "Setup incomplete");
         text_wrap(x, y + 36, w, 19, C_DIM, setup_msg);
+        return;
+    }
+    if (setup_state == 1 && (h.started || !conv)) {
+        /* the HD steps: text styles, then the texture pack */
+        text(x, y, 24, 1, C_TEXT, LEFT, "Building HD text and textures");
+        fill(x, y + 40, w, 14, (Col){ 30, 38, 60, 255 });
+        fill(x, y + 40, w * (float)h.fraction, 14, C_ACCENT);
+        text_wrap(x, y + 66, w, 19, C_DIM, h.what[0] ? h.what : "Starting\xe2\x80\xa6");
+        if (h.fraction > 0.03 && h.seconds > 5) {
+            int left = (int)(h.seconds / h.fraction - h.seconds);
+
+            snprintf(line, sizeof(line), "%d%%  \xc2\xb7  about %d:%02d left", (int)(h.fraction * 100), left / 60,
+                     left % 60);
+        } else {
+            snprintf(line, sizeof(line), "%d%%", (int)(h.fraction * 100));
+        }
+        text(x, y + 120, 19, 0, C_DIM, LEFT, line);
+        text_wrap(x, y + 152, w, 18, C_FAINT,
+                  "Made once, from your disc, on this PC: the HD text styles and the HD texture pack. "
+                  "Launch unlocks when it is done.");
+        return;
+    }
+    if (!conv) {
+        if (h.failed) {
+            text(x, y, 24, 1, C_WARN, LEFT, "HD setup incomplete");
+            text_wrap(x, y + 36, w, 18, C_DIM, h.error[0] ? h.error : "The HD steps did not finish.");
+        }
         return;
     }
     conv_status(conv, &s);
@@ -1263,6 +1376,10 @@ static void draw_setup_panel(float x, float y, float w)
     } else if (s.failed) {
         snprintf(line, sizeof(line), "%d file(s) could not be converted; the game plays those from the disc. "
                  "Details: %s", s.failed, log_path);
+        text_wrap(x, y + 94, w, 18, C_WARN, line);
+    } else if (h.failed) {
+        snprintf(line, sizeof(line), "The HD text or textures could not be built: %s Details: %s",
+                 h.error[0] ? h.error : "(no message)", hd_log);
         text_wrap(x, y + 94, w, 18, C_WARN, line);
     } else {
         text_wrap(x, y + 94, w, 18, C_FAINT, mods_dir);
@@ -1296,6 +1413,8 @@ static const char *row_help(int r)
         return "The button icons shown in the game, and A to confirm / B to cancel on Xbox and Switch "
                "controllers. Also in the game's Mod Options.";
     case R_HD:
+        if (hd_gpu == 0)
+            return hd_gpu_msg;
         return set.hd ? "Experimental. A second window draws the game's 3D scenes in HD at your display's "
                         "refresh rate. Menus, text and effects stay in the game window, which keeps the "
                         "controls. See HD-MODE.txt."
@@ -1359,16 +1478,7 @@ static int options(void)
         if (sel == R_HUD && !hud_row)
             sel = R_WIDE;
 
-        if (setup_state == 1) {
-            ConvStatus s;
-
-            conv_status(conv, &s);
-            if (s.finished) {
-                setup_state = 2;
-                if (s.failed)
-                    snprintf(setup_msg, sizeof(setup_msg), "%d failed", s.failed);
-            }
-        }
+        setup_poll();
         background();
         nhits = 0;
         header("PC port  \xc2\xb7  settings");
@@ -1396,7 +1506,8 @@ static int options(void)
         value_row(R_PAD, sel, y, "Controller", pad_names[pad_get()], 1);
         y += step;
         if (hd_row) {
-            value_row(R_HD, sel, y, "HD window", set.hd ? "On  (experimental)" : "Off", 1);
+            value_row(R_HD, sel, y, "HD window", hd_gpu == 0 ? "Not available" : set.hd ? "On  (experimental)" : "Off",
+                      hd_gpu != 0);
             y += step;
         }
         value_row(R_DISC, sel, y, "Disc image", base_name(set.disc), 1);
@@ -1411,8 +1522,13 @@ static int options(void)
                 text(bx + bw / 2, y + 2, 30, 1, sel == R_LAUNCH ? (Col){ 10, 20, 40, 255 } : C_TEXT, CENTER, "Launch");
             } else {
                 ConvStatus s;
+                HdPrepStatus h;
 
-                conv_status(conv, &s);
+                hdprep_status(hdprep, &h);
+                if (h.started || !conv)
+                    s.fraction = h.fraction;
+                else
+                    conv_status(conv, &s);
                 snprintf(v, sizeof(v), "Preparing\xe2\x80\xa6 %d%%", (int)(s.fraction * 100));
                 text(bx + bw / 2, y + 4, 27, 1, C_FAINT, CENTER, v);
             }
@@ -1494,7 +1610,15 @@ static int options(void)
             case R_WIDE: set.aspect = (set.aspect + d + WS_COUNT) % WS_COUNT; break;
             case R_HUD: set.hud_edges = !set.hud_edges; break;
             case R_PAD: pad_layout = (pad_get() + d + 3) % 3; pad_save(); break;
-            case R_HD: set.hd = !set.hd; break;
+            case R_HD:
+                if (hd_gpu == 0)
+                    break;              /* this PC cannot run it: the help line says why */
+                set.hd = !set.hd;
+                if (set.hd && setup_state != 1) {
+                    plan_hd();          /* HD text and textures still to build: Launch waits for them */
+                    save_settings();
+                }
+                break;
             case R_SCALE:
                 if (act == A_OK)
                     set.scale = set.scale % 6 + 1;
@@ -1602,7 +1726,8 @@ static void start_hd(int hd)
 {
 #ifdef _WIN32
     char exe[LP_PATH + 16], ring[64], log[LP_PATH + 32], aspect[32], shadow[16], tex[LP_PATH + 16];
-    const char *argv[22];
+    char text_dir[LP_PATH + 16];
+    const char *argv[24];
     int n = 0;
     LpProc *p;
 
@@ -1611,6 +1736,12 @@ static void start_hd(int hd)
     if (!hd || !hd_available())
         return;
     snprintf(exe, sizeof(exe), "%s\\xrender.exe", exe_dir);
+    if (hd_gpu < 0)
+        hd_gpu = hd_gpu_check(exe, hd_gpu_msg, sizeof(hd_gpu_msg));
+    if (!hd_gpu) {                    /* the game's own window and renderer instead */
+        fprintf(stderr, "xenosaga-launcher: HD window off: %s\n", hd_gpu_msg);
+        return;
+    }
     snprintf(ring, sizeof(ring), "xeno-hd-%d", (int)_getpid());
     snprintf(log, sizeof(log), "%s%chd-renderer.log", data_dir, LP_SEP);
     ws_value(aspect, sizeof(aspect));
@@ -1634,8 +1765,13 @@ static void start_hd(int hd)
     snprintf(shadow, sizeof(shadow), "%.2f", set.hd_shadow);
     argv[n++] = "--hd-shadow-offset";   /* the HD text's drop shadow offset, times the game's */
     argv[n++] = shadow;
-    snprintf(tex, sizeof(tex), "%s\\hd-tex", exe_dir);
-    if (set.hd_tex && lp_isdir(tex)) {
+    snprintf(text_dir, sizeof(text_dir), "%s\\hd-text", hd_root);
+    if (lp_isdir(text_dir)) {
+        argv[n++] = "--hd-text";    /* the HD text styles built on the first run */
+        argv[n++] = text_dir;
+    }
+    snprintf(tex, sizeof(tex), "%s\\hd-tex", hd_root);
+    if (set.hd_tex && hdprep_tex_ready(hd_root)) {
         argv[n++] = "--hd-tex";     /* the HD texture pack, by pixel hash (the renderer's README) */
         argv[n++] = tex;
     }
@@ -1702,6 +1838,68 @@ static void paths(void)
     }
     lp_mkdirs(data_dir);
     lp_mkdirs(mods_dir);
+    /* the HD text and texture pack: beside the launcher (and xrender.exe), or the data folder */
+    snprintf(hd_root, sizeof(hd_root), "%s", lp_writable_dir(exe_dir) ? exe_dir : data_dir);
+    snprintf(hd_log, sizeof(hd_log), "%s%chd-setup.log", data_dir, LP_SEP);
+}
+
+/* --prepare: the first-run steps without a window, progress on stdout. 0 when all is in place. */
+static int prepare_headless(void)
+{
+    char err[300] = "";
+    Uint32 last = 0;
+    HdPrepStatus h;
+
+    headless = 1;
+    if (!disc_ok(set.disc, err, sizeof(err)) || prepare(err, sizeof(err)) != 0) {
+        printf("error %s\n", err[0] ? err : "No disc image chosen yet.");
+        return 1;
+    }
+    save_settings();
+    printf("disc ok %s\n", set.disc);
+    if (hd_available() && set.hd == 1)
+        printf("gpu %s %s\n", hd_gpu ? "ok" : "fail", hd_gpu_msg);
+    fflush(stdout);
+    while (setup_state == 1) {
+        setup_poll();
+        if (SDL_GetTicks() - last >= 2000 || setup_state != 1) {
+            last = SDL_GetTicks();
+            hdprep_status(hdprep, &h);
+            if (h.started) {
+                printf("hd %.3f %s\n", h.fraction, h.what);
+            } else if (conv) {
+                ConvStatus s;
+
+                conv_status(conv, &s);
+                printf("convert %.3f movies %d/%d music %d/%d\n", s.fraction, s.movies_done, s.movies_total,
+                       s.music_done, s.music_total);
+            }
+            fflush(stdout);
+        }
+        SDL_Delay(200);
+    }
+    hdprep_status(hdprep, &h);
+    if (conv) {
+        ConvStatus s;
+
+        conv_status(conv, &s);
+        if (s.failed)
+            printf("warning %d file(s) could not be converted (%s)\n", s.failed, log_path);
+    }
+    if (setup_state == 3)
+        printf("warning %s\n", setup_msg);
+    if (h.failed) {
+        printf("error HD setup: %s (%s)\n", h.error[0] ? h.error : "did not finish", hd_log);
+        fflush(stdout);
+        return 2;
+    }
+    printf("done setup complete (%u s for the HD steps)\n", h.seconds);
+    fflush(stdout);
+    conv_free(conv);
+    conv = NULL;
+    hdprep_free(hdprep);
+    hdprep = NULL;
+    return 0;
 }
 
 /*
@@ -1737,7 +1935,8 @@ int main(int argc, char **argv)
 {
     const char *game_argv[64];
     char game_default[LP_PATH], err[300] = "";
-    int auto_start = 0, ng = 0, go;
+    int auto_start = 0, ng = 0, go, prepare_only = 0;
+    char arg_err[300] = "";
 
     paths();
     load_settings();
@@ -1748,6 +1947,8 @@ int main(int argc, char **argv)
             break;
         } else if (!strcmp(argv[i], "--auto")) {
             auto_start = 1;
+        } else if (!strcmp(argv[i], "--prepare")) {
+            prepare_only = 1;
         } else if (!strcmp(argv[i], "--hd")) {
             set.hd = 1;
             save_settings();
@@ -1757,7 +1958,26 @@ int main(int argc, char **argv)
         } else if (argv[i][0] != '-' && lp_isfile(argv[i])) {
             if (disc_ok(argv[i], err, sizeof(err)))
                 snprintf(set.disc, sizeof(set.disc), "%s", argv[i]);
+            else
+                snprintf(arg_err, sizeof(arg_err), "%s", err);
         }
+    }
+    if (set.hd < 0)
+        set.hd = hd_available();    /* the HD package starts in HD */
+    if (prepare_only) {
+        int rc;
+
+        if (arg_err[0]) {           /* the image named on the command line is not one we can use */
+            printf("error %s\n", arg_err);
+            return 1;
+        }
+        if (SDL_Init(0) != 0) {
+            printf("error SDL_Init: %s\n", SDL_GetError());
+            return 1;
+        }
+        rc = prepare_headless();
+        SDL_Quit();
+        return rc;
     }
     if (!ng) {
 #ifdef _WIN32
@@ -1798,6 +2018,16 @@ int main(int argc, char **argv)
             int shared = shared_check(files, n);
             Conv *c = shared ? NULL : conv_plan(set.disc, files, n, mods_dir, ffmpeg_cmd, log_path);
             int missing = shared ? 0 : c ? conv_missing(c) : 1;
+
+            /* the HD steps too, when HD is on and this PC can run it */
+            if (!missing && set.hd == 1 && hd_available()) {
+                char xr[LP_PATH + 16];
+
+                snprintf(xr, sizeof(xr), "%s\\xrender.exe", exe_dir);
+                hd_gpu = hd_gpu_check(xr, hd_gpu_msg, sizeof(hd_gpu_msg));
+                if (hd_gpu && (!hdprep_text_ready(hd_root) || (set.hd_tex && !hdprep_tex_ready(hd_root))))
+                    missing = 1;
+            }
 
             conv_free(c);
             free(files);
@@ -1852,6 +2082,8 @@ int main(int argc, char **argv)
     save_settings();
     conv_free(conv);
     conv = NULL;
+    hdprep_free(hdprep);
+    hdprep = NULL;
     close_window_safely();
     SDL_Quit();
     if (!go)
