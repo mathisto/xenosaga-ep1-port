@@ -197,7 +197,21 @@ static void copy_icons(const char *dst)
 
 /* Writes a new autosave (the finished SaveData image) as Xeno00, after
  * moving the older ones down and dropping the 10th. Returns 0 on success. */
+static int autosave_write(const void *data, int size);
+
+/* quitting waits while one is written (pc_input_mc.c pc_saves_busy) */
 int pc_autosave_write(const void *data, int size)
+{
+    extern volatile int pc_saves_writing;
+    int r;
+
+    pc_saves_writing++;
+    r = autosave_write(data, size);
+    pc_saves_writing--;
+    return r;
+}
+
+static int autosave_write(const void *data, int size)
 {
     const char *root = pc_autosave_root();
     char dir[1200], path[1400];

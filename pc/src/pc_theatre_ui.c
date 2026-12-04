@@ -65,6 +65,7 @@ static uint8_t canvas[UW * UH * 4];
 static uint8_t shown[UW * UH * 4];
 static pthread_mutex_t ui_lock = PTHREAD_MUTEX_INITIALIZER;
 static int ui_on, ui_dirty;
+static unsigned int ui_serial;          /* bumped with every new screen (pc_theatre_ui_peek) */
 static SDL_Texture *ui_tex;
 
 int pc_theatre_ui_take(void (*upload)(const uint8_t *rgba, int w, int h), double *aspect)
@@ -76,6 +77,24 @@ int pc_theatre_ui_take(void (*upload)(const uint8_t *rgba, int w, int h), double
     if (on && ui_dirty) {
         upload(shown, UW, UH);
         ui_dirty = 0;
+    }
+    pthread_mutex_unlock(&ui_lock);
+    if (on)
+        *aspect = 16.0 / 9.0;
+    return on;
+}
+
+/* HD window link (pc_movie_peek): the screen when its serial differs from
+ * *serial (the theatre's serials are odd, the movie's are counted apart) */
+int pc_theatre_ui_peek(void (*upload)(const uint8_t *rgba, int w, int h), double *aspect, unsigned int *serial)
+{
+    int on;
+
+    pthread_mutex_lock(&ui_lock);
+    on = ui_on;
+    if (on && (ui_serial * 2 + 1) != *serial) {
+        upload(shown, UW, UH);
+        *serial = ui_serial * 2 + 1;
     }
     pthread_mutex_unlock(&ui_lock);
     if (on)
@@ -127,6 +146,7 @@ static void publish(void)
     memcpy(shown, canvas, sizeof(shown));
     ui_on = 1;
     ui_dirty = 1;
+    ui_serial++;
     pthread_mutex_unlock(&ui_lock);
     if (dump && *dump) {                    /* test tool: the screen as a PPM */
         FILE *f = fopen(dump, "wb");

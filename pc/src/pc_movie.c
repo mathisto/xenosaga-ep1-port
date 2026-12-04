@@ -60,6 +60,7 @@ static struct {
     /* frame on screen */
     uint8_t *display;
     int display_index, display_dirty;
+    unsigned int display_serial;        /* bumped with every new frame (pc_movie_peek) */
     /* audio ring */
     uint8_t *ring;
     int ring_read, ring_fill, aud_eof;
@@ -762,6 +763,7 @@ int pc_movie_play(int *frame)
             memcpy(mv.display, mv.slot[mv.head], (size_t)mv.width * mv.height * 4);
             mv.display_index = mv.slot_index[mv.head];
             mv.display_dirty = 1;
+            mv.display_serial++;
         }
         mv.head = (mv.head + 1) % MOVIE_SLOTS;
         mv.count--;
@@ -880,6 +882,32 @@ int pc_movie_take(void (*upload)(const uint8_t *rgba, int w, int h), double *asp
     if (mv.display_dirty) {
         upload(mv.display, mv.width, mv.height);
         mv.display_dirty = 0;
+    }
+    *aspect = mv.aspect;
+    pthread_mutex_unlock(&mv.lock);
+    return 1;
+}
+
+/* Any thread (the HD window link, pc_hdlink.c): like pc_movie_take, but it
+ * leaves the window's own dirty flag alone. upload gets the frame when its
+ * serial differs from *serial, which then takes the new one. */
+int pc_movie_peek(void (*upload)(const uint8_t *rgba, int w, int h), double *aspect, unsigned int *serial)
+{
+    extern int pc_theatre_ui_peek(void (*upload)(const uint8_t *rgba, int w, int h), double *aspect,
+                                  unsigned int *serial);
+
+    if (pc_theatre_ui_peek(upload, aspect, serial)) /* the Event Theatre screen */
+        return 1;
+    if (!alive())
+        return 0;
+    pthread_mutex_lock(&mv.lock);
+    if (mv.display_index < 0 || !mv.display) {
+        pthread_mutex_unlock(&mv.lock);
+        return 0;
+    }
+    if (mv.display_serial != *serial) {
+        upload(mv.display, mv.width, mv.height);
+        *serial = mv.display_serial;
     }
     *aspect = mv.aspect;
     pthread_mutex_unlock(&mv.lock);

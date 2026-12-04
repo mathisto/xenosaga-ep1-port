@@ -33,6 +33,16 @@
 #include <SDL2/SDL.h>
 
 #include "pc_movie.h"
+#include "pc_hdlink_format.h"
+
+/* pc_hdlink.c */
+int pc_hdlink_init(void);
+int pc_hdlink_on(void);
+void pc_hdlink_keys(uint8_t *keys, int n);
+void pc_hdlink_state(int state);
+void pc_hdlink_frame(void);
+void pc_quit_begin(const char *why);
+static int hd_hidden;
 #include <pthread.h>
 #include <time.h>
 #ifndef _WIN32
@@ -124,6 +134,7 @@ void pc_video_init(void)
     }
     pixels = calloc(1024 * 1024, 4);
     if (headless) {
+        pc_hdlink_init();       /* test runs: the HD window link without a game window */
         if (gsgl_wanted()) {    /* the GPU GS still needs its (hidden) GL context */
             SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
             if (gsgl_context())
@@ -183,8 +194,12 @@ void pc_video_init(void)
         }
         if (scale < 1)
             scale = 1;
+        /* HD-window mode (pc_hdlink.c): the HD renderer's window is the game's
+         * one window; this one is made hidden and never shown */
+        hd_hidden = pc_hdlink_init();
         win = SDL_CreateWindow("Xenosaga Episode I", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                               OUT_W * scale, OUT_H * scale, SDL_WINDOW_RESIZABLE | (glctx ? SDL_WINDOW_OPENGL : 0));
+                               OUT_W * scale, OUT_H * scale, SDL_WINDOW_RESIZABLE | (glctx ? SDL_WINDOW_OPENGL : 0) |
+                               (hd_hidden ? SDL_WINDOW_HIDDEN : 0));
         if (win && glctx && !getenv("XENO_PC_GL_READBACK") &&
             gsgl_present_init(win, shot_dir != NULL)) {
             glpresent = 1;
@@ -542,14 +557,22 @@ static void handle_events(void)
 {
     SDL_Event e;
     const Uint8 *k;
+    int nk = 0;
     uint16_t b = 0;
     int lx = 0x80, ly = 0x80, rx = 0x80, ry = 0x80;
 
     while (SDL_PollEvent(&e)) {
-        if (e.type == SDL_QUIT) {
-            pc_log("window closed");
-            close_window_safely();
-            exit(0);
+        /* The close button (or Alt+F4). SDL sends SDL_QUIT only when the last
+         * of its windows closes, and the GL renderer (XENO_PC_RENDERER=gl,
+         * the launcher's default) keeps a hidden window of its own for its
+         * context (pc_gs_gl.inc), so with it the game window's close came
+         * only as a window event, which nobody handled: the window would not
+         * close. Both now quit. */
+        if (e.type == SDL_QUIT ||
+            (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_CLOSE && win &&
+             e.window.windowID == SDL_GetWindowID(win))) {
+            pc_quit_begin("window closed");
+            continue;
         }
         /* F11 or Alt+Enter: fullscreen on/off; Escape only leaves it (it
          * used to quit, which a stray key press did) */
@@ -577,7 +600,15 @@ static void handle_events(void)
                     pad = SDL_GameControllerOpen(i);
         }
     }
-    k = SDL_GetKeyboardState(NULL);
+    k = SDL_GetKeyboardState(&nk);
+    if (pc_hdlink_on()) {      /* the HD window's keys (it has the focus) */
+        static uint8_t merged[512];
+
+        memset(merged, 0, sizeof(merged));
+        memcpy(merged, k, (size_t)(nk < 512 ? nk : 512));
+        pc_hdlink_keys(merged, 512);
+        k = merged;
+    }
     /* buttons: the controller layout and the player's mapping (pc_buttons.c) */
     b = pc_buttons_read(pad, k);
     if (k[SDL_SCANCODE_J]) lx = 0x00;
@@ -597,6 +628,21 @@ static void handle_events(void)
     pc_sticks[2] = (uint8_t)lx;
     pc_sticks[3] = (uint8_t)ly;
     pc_buttons = b | autopad_buttons(frame_no);     /* may override the left stick */
+}
+
+/* headless (test runs): the autopad, plus the HD window's keys when the HD
+ * window link is up (pc_hdlink.c), so key forwarding is testable headless */
+static uint16_t autopad_buttons(unsigned int frame);
+
+static uint16_t headless_buttons(void)
+{
+    static uint8_t keys[512];
+
+    if (!pc_hdlink_on())
+        return autopad_buttons(frame_no);
+    memset(keys, 0, sizeof(keys));
+    pc_hdlink_keys(keys, 512);
+    return pc_buttons_read(NULL, keys) | autopad_buttons(frame_no);
 }
 
 static uint32_t autopad_parse_bits(const char *p, size_t len)
@@ -686,16 +732,67 @@ static uint16_t autopad_buttons(unsigned int frame)
 
 void gs_flush(void);
 
-/* "Quit Game" (Game Options, title SELECT): the game thread asks, the device
- * thread that owns the window closes it safely at its next present. */
+/* "Quit Game" (Game Options, title SELECT), the window's close button and
+ * the HD window's (pc_hdlink.c) all come here: the device thread that owns the
+ * window closes it safely at its next present, once no save is being written
+ * (pc_saves_busy: memory card files open for writing, autosaves).
+ *
+ * The close button used to exit at once, but only when the device thread
+ * pumped the window's events, which it does at a present: while the game
+ * presented nothing (a stalled movie, a long load) the button did nothing.
+ * A watchdog now ends the process if the device thread has not done so in
+ * time: 5 s once no save is being written, 15 s at most. */
 static volatile int quit_request;
+static volatile Uint32 quit_t0;
+
+int pc_saves_busy(void);           /* pc_input_mc.c */
+
+static void quit_now(const char *how)
+{
+    pc_log("quit: %s", how);
+    pc_hdlink_state(HDL_GAME_EXITED);
+    fflush(NULL);
+#ifdef _WIN32
+    _exit(0);
+#else
+    _exit(0);
+#endif
+}
+
+static void *quit_watchdog_thread(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        Uint32 t = SDL_GetTicks() - quit_t0;
+
+        if ((t > 5000 && !pc_saves_busy()) || t > 15000)
+            quit_now(pc_saves_busy() ? "watchdog, a save was still open" : "watchdog");
+        SDL_Delay(100);
+    }
+    return NULL;
+}
+
+void pc_quit_begin(const char *why)
+{
+    pthread_t t;
+
+    if (quit_request)
+        return;
+    pc_log("%s: quitting", why);
+    quit_t0 = SDL_GetTicks();
+    quit_request = 1;
+    pc_hdlink_state(HDL_GAME_QUITTING);
+    if (pthread_create(&t, NULL, quit_watchdog_thread, NULL) == 0)
+        pthread_detach(t);
+}
 
 void pc_request_quit(void)
 {
-    pc_log("quit requested by the game");
-    if (!win)
+    if (!win) {
+        pc_log("quit requested by the game");
         exit(0);
-    quit_request = 1;
+    }
+    pc_quit_begin("quit requested by the game");
 }
 
 void pc_video_present(void)
@@ -703,10 +800,12 @@ void pc_video_present(void)
     static int fs_done;
     static int exit_frame = -1;
 
-    if (quit_request) {
+    if (quit_request && (!pc_saves_busy() || SDL_GetTicks() - quit_t0 > 10000)) {
+        pc_hdlink_state(HDL_GAME_EXITED);
         close_window_safely();
         exit(0);
     }
+    pc_hdlink_frame();
     if (exit_frame < 0)         /* XENO_PC_EXIT_FRAME=<n>: test runs end after frame n */
         exit_frame = getenv("XENO_PC_EXIT_FRAME") ? atoi(getenv("XENO_PC_EXIT_FRAME")) : 0;
     if (exit_frame > 0 && frame_no >= (unsigned int)exit_frame) {
@@ -715,10 +814,10 @@ void pc_video_present(void)
         exit(0);
     }
 
-    if (!fs_done && win) {      /* XENO_PC_FULLSCREEN=1: start fullscreen */
+    if (!fs_done && win) {      /* XENO_PC_FULLSCREEN=1: start fullscreen (not the hidden HD-mode window) */
         fs_done = 1;
         install_quit_signals();
-        if (getenv("XENO_PC_FULLSCREEN") && *getenv("XENO_PC_FULLSCREEN") == '1')
+        if (!hd_hidden && getenv("XENO_PC_FULLSCREEN") && *getenv("XENO_PC_FULLSCREEN") == '1')
             set_fullscreen(1);
     }
     check_quit_signal();
@@ -900,7 +999,7 @@ void pc_video_present(void)
                 ctl_shot_pending = 0;
             }
             if (headless) {
-                pc_buttons = autopad_buttons(frame_no);
+                pc_buttons = headless_buttons();
                 return;
             }
             if (glpresent) {
@@ -932,7 +1031,7 @@ void pc_video_present(void)
         write_ppm(w, h);
     shot_hash(w, h);
     if (headless) {
-        pc_buttons = autopad_buttons(frame_no);
+        pc_buttons = headless_buttons();
         return;
     }
     if (glpresent) {        /* XENO_PC_SHOW_FBP with the GL window: this 1x readout */

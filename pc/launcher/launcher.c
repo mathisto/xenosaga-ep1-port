@@ -18,7 +18,10 @@
  * "HD window" option (--hd / --no-hd set it from the command line, and it is
  * remembered) starts the HD renderer
  * (xrender live --window) beside the game and points the game's scene link
- * (XENO_PC_SCENE_CAPTURE) at it. The game's own window is unchanged.
+ * (XENO_PC_SCENE_CAPTURE) at it. Its window is then the one window: the
+ * game's own stays hidden (XENO_PC_HD_WINDOW, pc/src/pc_hdlink.c).
+ * launcher.ini's hd_text= (a, b, c1, c2 or c3; default c1) is the text style
+ * it starts with; F4 in the HD window cycles them.
  *
  * Shared conversions: launcher.ini's shared_mods=<another install's mods
  * folder> (relative to the launcher's folder, or absolute) is used read-only
@@ -51,6 +54,7 @@
 typedef struct Settings {
     int gl, fullscreen, widescreen, scale, hd;
     char disc[LP_PATH], shared_mods[LP_PATH];
+    char hd_text[8];            /* the HD window's starting text style: a, b, c1, c2 or c3 */
 } Settings;
 
 static Settings set;
@@ -69,6 +73,7 @@ static void load_settings(void)
     set.hd = 0;
     set.disc[0] = 0;
     set.shared_mods[0] = 0;
+    snprintf(set.hd_text, sizeof(set.hd_text), "c1");
     if (!f)
         return;
     while (fgets(line, sizeof(line), f)) {
@@ -96,6 +101,9 @@ static void load_settings(void)
             set.hd = atoi(v) != 0;
         else if (!strcmp(line, "shared_mods"))
             snprintf(set.shared_mods, sizeof(set.shared_mods), "%s", v);
+        else if (!strcmp(line, "hd_text") && (!strcmp(v, "a") || !strcmp(v, "b") || !strcmp(v, "c1") ||
+                                              !strcmp(v, "c2") || !strcmp(v, "c3")))
+            snprintf(set.hd_text, sizeof(set.hd_text), "%s", v);
     }
     fclose(f);
 }
@@ -155,7 +163,7 @@ static void save_settings(void)
         return;
     fprintf(f, "renderer=%s\nfullscreen=%d\nwidescreen=%d\nscale=%d\ndisc=%s\n", set.gl ? "gl" : "software",
             set.fullscreen, set.widescreen, set.scale, set.disc);
-    fprintf(f, "hd=%d\n", set.hd);
+    fprintf(f, "hd=%d\nhd_text=%s\n", set.hd, set.hd_text);
     if (set.shared_mods[0])
         fprintf(f, "shared_mods=%s\n", set.shared_mods);
     fclose(f);
@@ -1478,7 +1486,9 @@ static void game_env(void)
  * HD mode: starts the HD renderer before the game, on a scene-link ring named
  * after this launcher's process, and tells the game to publish to it. The
  * renderer waits for the game's ring, follows it without ever slowing the
- * game (no lockstep), and closes when the game exits. Its log goes to
+ * game (no lockstep), and closes when the game exits. Its window is the
+ * game's one window: the game's own stays hidden, and closing the HD window
+ * quits the game (after any save being written). Its log goes to
  * hd-renderer.log in the data folder. Nothing happens unless HD mode is on
  * and xrender.exe is next to the launcher; if it cannot start, the game
  * starts as usual.
@@ -1491,6 +1501,8 @@ static void start_hd(int hd)
     int n = 0;
     LpProc *p;
 
+    lp_setenv("XENO_PC_HD_WINDOW", NULL);     /* a launch before may have set them */
+    lp_setenv("XENO_PC_SCENE_CAPTURE", NULL);
     if (!hd || !hd_available())
         return;
     snprintf(exe, sizeof(exe), "%s\\xrender.exe", exe_dir);
@@ -1507,12 +1519,18 @@ static void start_hd(int hd)
     argv[n++] = "120";
     argv[n++] = "--aspect";
     argv[n++] = aspect;
+    argv[n++] = "--primary";    /* the one window: it takes the focus and the keyboard */
+    argv[n++] = "--hd-style";   /* the text style it starts with (F4 cycles them) */
+    argv[n++] = set.hd_text;
     argv[n] = NULL;
     if (!(p = lp_spawn(argv, 0, 0, log)))
         return;
     /* not waited on: it ends with the game; the handle closes when we exit */
     (void)p;
     lp_setenv("XENO_PC_SCENE_CAPTURE", ring);
+    /* the game's own window stays hidden; keys, its close button and movies
+     * go through the HD window link (pc/src/pc_hdlink.c) */
+    lp_setenv("XENO_PC_HD_WINDOW", "1");
 #else
     (void)hd;
 #endif

@@ -12,6 +12,8 @@ void pc_movie_close(void);                                         /* EE: xglMpe
 void pc_movie_mix(int16_t *out, int n);                            /* IOP: add movie sound to the mix */
 int pc_movie_present(struct SDL_Renderer *ren);                    /* window: 1 = drew the movie */
 int pc_movie_take(void (*upload)(const uint8_t *, int, int), double *aspect);   /* window, GL: 1 = a movie plays */
+/* HD window link: the same, without taking the window's dirty flag (new frames by serial) */
+int pc_movie_peek(void (*upload)(const uint8_t *, int, int), double *aspect, unsigned int *serial);
 int pc_movie_ps2_frame(uint8_t *dst, int w, int h);                /* EE: frame as IPU macroblocks */
 /* EE: frame `index` of an in-memory "ipum" texture movie as w*h RGBA, or NULL (xglMoviePlay) */
 const uint8_t *pc_ipum_frame(const void *src, int size, int w, int h, int frames, int index);

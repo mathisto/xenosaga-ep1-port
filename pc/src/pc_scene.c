@@ -289,7 +289,12 @@ typedef struct {
 
 #define SET_BITS 16
 static Slot64 sent[1 << SET_BITS];         /* asset keys already in the arena */
+static uint32_t sent_n, sent_resets;
 
+/* Past three quarters full the set starts over: those assets go out again
+ * when next used (the reader keeps the first copy). It used to fill and then
+ * probe forever: the GS stream's uploads are new content every frame while a
+ * movie plays through the GS (the prologue), and that hung the game there. */
 static int sent_test_set(uint64_t key)
 {
     uint32_t i = (uint32_t)(key ^ (key >> 29)) & ((1 << SET_BITS) - 1);
@@ -301,7 +306,15 @@ static int sent_test_set(uint64_t key)
             return 1;
         i = (i + 1) & ((1 << SET_BITS) - 1);
     }
+    if (sent_n >= (3u << SET_BITS) / 4) {
+        memset(sent, 0, sizeof(sent));
+        sent_n = 0;
+        if (sent_resets++ < 5)
+            pc_log("scene capture: the sent-asset set filled (%u keys): starting it over", (3u << SET_BITS) / 4);
+        i = (uint32_t)(key ^ (key >> 29)) & ((1 << SET_BITS) - 1);
+    }
     sent[i].key = key;
+    sent_n++;
     return 0;
 }
 
@@ -1057,6 +1070,7 @@ void pc_scene_flush(int end, const void *packet)
                     resends_deferred++;
                 } else {
                     memset(sent, 0, sizeof(sent));
+                    sent_n = 0;
                     gstap_forget_sent();
                     last_resend_tick = cur_tick;
                     if (resends_done++ < 20)

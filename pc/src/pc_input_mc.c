@@ -107,6 +107,13 @@ const char *pc_mc_root(void) { return mc_root(); }
  * scene list is written next to it. */
 void pc_theatre_saved(const char *slot);
 static int mc_save_fd = -1;
+
+/* Files open for writing (a save in progress): quitting waits for them
+ * (pc_video.c pc_quit_begin), so a save is on disk before the game exits. */
+static unsigned char mc_writing[256];
+volatile int pc_saves_writing;
+
+int pc_saves_busy(void) { return pc_saves_writing > 0; }
 static char mc_save_slot[32];
 
 static void mc_path(const char *name, char *out, size_t n)
@@ -177,6 +184,10 @@ int sceMcOpen(int port, int slot, const char *name, int mode)
             mc_save_slot[slash - n] = 0;
         }
     }
+    if (fd >= 0 && fd < 256 && (mode & 3) >= 2 && !mc_writing[fd]) {
+        mc_writing[fd] = 1;
+        pc_saves_writing++;
+    }
     if (pc_trace)
         pc_log("sceMcOpen(%s, 0x%x) = %d", path, mode, fd);
     return mc_done(2, fd < 0 ? -4 : fd);
@@ -185,6 +196,10 @@ int sceMcOpen(int port, int slot, const char *name, int mode)
 int sceMcClose(int fd)
 {
     close(fd);
+    if (fd >= 0 && fd < 256 && mc_writing[fd]) {
+        mc_writing[fd] = 0;
+        pc_saves_writing--;
+    }
     if (fd == mc_save_fd) {
         mc_save_fd = -1;
         pc_theatre_saved(mc_save_slot);
