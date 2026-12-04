@@ -801,8 +801,12 @@ void pc_movie_mix(int16_t *out, int n)
     mv.ring_read = (mv.ring_read + take * 4) % AUDIO_RING;
     mv.ring_fill -= take * 4;
     mv.played += take;
-    /* the stream has run dry at its end: let the clock run on so the last frames show */
-    if (take < n && mv.aud_eof)
+    /* The sound has run dry. At its end (aud_eof), or when the frame queue is full: then
+     * ffmpeg is blocked writing a video frame, so no more sound can arrive until the clock
+     * takes a frame. That happens at the end of most converted movies, whose sound track
+     * ends a little before the picture (PROLOGUE.mp4: 270.03 s of sound, 270.94 s of
+     * picture), and it hung the game there. Let the clock run on so the last frames show. */
+    if (take < n && (mv.aud_eof || mv.count == MOVIE_SLOTS))
         mv.played += n - take;
     if (take)
         pthread_cond_broadcast(&mv.cond);
