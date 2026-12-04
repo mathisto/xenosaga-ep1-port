@@ -27,6 +27,10 @@
  * default, or 0) passes the HD texture pack, the hd-tex folder next to
  * xrender.exe, as --hd-tex when that folder exists (the renderer's
  * tools/phase5/build_pack.py builds it from the player's own disc).
+ * upscaler= (off, the default; fsr; dlss or dlaa on NVIDIA RTX) and
+ * upscale_quality= (quality, the default; balanced, performance or ultra)
+ * pass the HD renderer's temporal upscaler (--upscaler, --upscale-quality;
+ * its research/60-upscalers.md). There is no menu row for them yet.
  *
  * Shared conversions: launcher.ini's shared_mods=<another install's mods
  * folder> (relative to the launcher's folder, or absolute) is used read-only
@@ -64,6 +68,8 @@ typedef struct Settings {
     char hd_text[8];            /* the HD window's starting text style: a, b, c1, c2 or c3 */
     double hd_shadow;           /* the HD text's drop shadow offset, times the game's (0 to 2) */
     int hd_tex;                 /* use the HD texture pack (hd-tex next to xrender.exe) when it exists */
+    char upscaler[8];           /* the HD window's temporal upscaler: off, fsr, dlss or dlaa */
+    char upscale_quality[16];   /* its preset: quality, balanced, performance or ultra */
 } Settings;
 
 static Settings set;
@@ -120,6 +126,8 @@ static void load_settings(void)
     snprintf(set.hd_text, sizeof(set.hd_text), "c1");
     set.hd_shadow = 1.0;
     set.hd_tex = 1;
+    snprintf(set.upscaler, sizeof(set.upscaler), "off");
+    snprintf(set.upscale_quality, sizeof(set.upscale_quality), "quality");
     if (!f) {
         set.aspect = WS_SCREEN;
         return;
@@ -162,6 +170,12 @@ static void load_settings(void)
             snprintf(set.hd_text, sizeof(set.hd_text), "%s", v);
         else if (!strcmp(line, "hd_tex"))
             set.hd_tex = atoi(v) != 0;
+        else if (!strcmp(line, "upscaler") && (!strcmp(v, "off") || !strcmp(v, "fsr") || !strcmp(v, "dlss") ||
+                                               !strcmp(v, "dlaa")))
+            snprintf(set.upscaler, sizeof(set.upscaler), "%s", v);
+        else if (!strcmp(line, "upscale_quality") && (!strcmp(v, "quality") || !strcmp(v, "balanced") ||
+                                                      !strcmp(v, "performance") || !strcmp(v, "ultra")))
+            snprintf(set.upscale_quality, sizeof(set.upscale_quality), "%s", v);
         else if (!strcmp(line, "hd_shadow")) {
             char *end;
             double d = strtod(v, &end);
@@ -234,6 +248,7 @@ static void save_settings(void)
     fprintf(f, "aspect=%s\nhud_anchor=%s\n", ws_ids[set.aspect], set.hud_edges ? "edges" : "safe");
     fprintf(f, "hd=%d\nhd_text=%s\nhd_shadow=%.2f\nhd_tex=%d\n", set.hd, set.hd_text, set.hd_shadow,
             set.hd_tex);
+    fprintf(f, "upscaler=%s\nupscale_quality=%s\n", set.upscaler, set.upscale_quality);
     if (set.shared_mods[0])
         fprintf(f, "shared_mods=%s\n", set.shared_mods);
     fclose(f);
@@ -1602,7 +1617,7 @@ static void start_hd(int hd)
 {
 #ifdef _WIN32
     char exe[LP_PATH + 16], ring[64], log[LP_PATH + 32], aspect[32], shadow[16], tex[LP_PATH + 16];
-    const char *argv[22];
+    const char *argv[28];
     int n = 0;
     LpProc *p;
 
@@ -1638,6 +1653,12 @@ static void start_hd(int hd)
     if (set.hd_tex && lp_isdir(tex)) {
         argv[n++] = "--hd-tex";     /* the HD texture pack, by pixel hash (the renderer's README) */
         argv[n++] = tex;
+    }
+    if (strcmp(set.upscaler, "off")) {
+        argv[n++] = "--upscaler";   /* the 3D's temporal upscaler (the renderer's research 60) */
+        argv[n++] = set.upscaler;
+        argv[n++] = "--upscale-quality";
+        argv[n++] = set.upscale_quality;
     }
     argv[n] = NULL;
     if (!(p = lp_spawn(argv, 0, 0, log)))
