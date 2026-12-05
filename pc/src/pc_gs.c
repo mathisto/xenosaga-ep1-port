@@ -1144,6 +1144,7 @@ static void tap_prim(const GsCmd *cmd, int n, int squeezed, float sq, float shif
 static void tap_anchor(uint32_t lo);
 static void tap_upload_begin(const TrxState *t, uint32_t expected, int ws);
 static void tap_upload_data(const uint8_t *p, uint32_t bytes);
+static void tap_upload_end(void);
 static void tap_copy(uint64_t bitbltbuf, uint64_t trxpos, uint64_t trxreg);
 static void tap_clut(uint64_t tex0, uint64_t texclut);
 static void tap_display(uint64_t pmode, uint64_t dispfb, uint64_t display);
@@ -1155,6 +1156,7 @@ static void tap_chain_mark(int end, uint32_t tick, uint32_t start);
 extern int gs_gl, gs_sw_off;
 static void gsgl_trx_begin(const TrxState *st, int ws);
 static void gsgl_trx_data(const uint8_t *p, uint32_t bytes);
+static void gsgl_trx_end(void);
 static void gsgl_copy(uint64_t bitbltbuf, uint64_t trxpos, uint64_t trxreg);
 static int gsgl_clut(uint64_t tex0, uint64_t texclut);
 static void gsgl_clut_expect(const uint32_t *clut512);
@@ -2322,6 +2324,7 @@ static struct {
     uint64_t off;
     uint32_t got, expected;
     int ws;                             /* widescreen: squeeze once written */
+    int path;                           /* the GIF path its data came on */
 } ptrx;
 
 static void trx_emit(void)
@@ -2445,6 +2448,8 @@ static void trx_data(const uint8_t *p, uint32_t bytes)
 
     if (!ptrx.active)
         return;
+    if (!ptrx.got)
+        ptrx.path = cur_path;
     if (gstap_on)
         tap_upload_data(p, bytes);
     if (gs_gl) {
@@ -2472,6 +2477,26 @@ static void trx_data(const uint8_t *p, uint32_t bytes)
     ptrx.got += n;
     if (ptrx.got >= ptrx.expected)
         trx_emit();
+}
+
+/* A host->local transfer that stopped short, fewer quadwords than TRXREG asks for: the GS
+ * writes each quadword as it arrives, so a draw after it reads what arrived. The U.M.N. text
+ * pictures do this (tya_uml.c texture_trans sends w*h*2/16 quadwords: a 188x83 PSMCT16
+ * picture is half a quadword short). Such a transfer used to wait for the next transfer,
+ * after the draws that sample it, which then read the old memory. It ends when the path its
+ * data came on goes on with registers or primitives. */
+static void trx_end_short(int path)
+{
+    if (!ptrx.active || !ptrx.got || ptrx.got >= ptrx.expected || ptrx.path != path)
+        return;
+    if (gstap_on)
+        tap_upload_end();
+    if (gs_gl)
+        gsgl_trx_end();
+    if (gs_sw_off || ptrx.direct)
+        ptrx.active = 0;
+    else
+        trx_emit();         /* what arrived, ahead of the draws (and ptrx.active = 0) */
 }
 
 /* vertex kick */
@@ -2708,6 +2733,8 @@ static void gif_transfer_now(int path, const void *data, uint32_t count)
             g->regs = hi;
             g->reg = 0;
             g->active = g->nloop != 0;
+            if (g->flg < 2 && g->nloop)
+                trx_end_short(path);
             if ((lo >> 46) & 1)
                 gs_write_reg(0x00, (lo >> 47) & 0x7FF);
             continue;
