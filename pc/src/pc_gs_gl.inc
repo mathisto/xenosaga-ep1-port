@@ -2442,6 +2442,12 @@ static void gl_trx_dispatch(void)
     }
 }
 
+/* the end of a transfer that stopped short (trx_end_short) */
+static void gsgl_trx_end(void)
+{
+    gl_trx_dispatch();
+}
+
 static void gsgl_trx_begin(const TrxState *st, int ws)
 {
     gl_trx_dispatch();      /* an unfinished transfer before it: what arrived */
