@@ -164,6 +164,25 @@ disc image). Starting it opens the launcher every time:
   is copied as it is). Options can be changed meanwhile; **Launch** unlocks
   when it is done. Each start checks that every converted file is there and
   converts only what is missing (delete a file to have it redone).
+- **Room and write access first**: before each heavy step (the conversion,
+  and in the Windows HD package the HD text and the HD texture pack) the
+  launcher checks that the step's folder can be written and that its drive
+  has room for what the step writes, plus 10% and 256 MB. The sizes are
+  measured (`NEED_*` in `pc/launcher/launcher.h`): 6.3 GB for all the movies
+  and music (less when some are already there), 330 MB for the HD text,
+  3.9 GB for the HD texture pack (2.6 GB that stays and a 1.2 GB work folder
+  deleted at the end). When it does not fit, the step does not start, and
+  the setup panel says, for example: "Not enough free space to convert the
+  movies and music: this needs 6.8 GB, and 1.9 GB is free on the drive that
+  holds <folder>. Free some space there, then start the launcher again.
+  Until then the game plays them from the disc." A folder it cannot write to
+  gets "Cannot convert the movies and music: the launcher cannot write to
+  <folder>. Check that the folder is not read-only and the drive is not
+  write-protected, then start the launcher again." A missing FFmpeg gets
+  "ffmpeg was not found, so the movies and music could not be converted.
+  The game still plays them from the disc." `--prepare` prints these as
+  its `error` (or, for FFmpeg, `warning`) line and exits with 3 when the
+  conversion could not start, 2 when an HD step could not.
 - **Options**: Renderer (OpenGL / Software: `XENO_PC_RENDERER`), Display
   (Fullscreen / Window: `XENO_PC_FULLSCREEN`), Widescreen
   (`XENO_PC_WIDESCREEN`), Internal resolution 1x-6x of 512x448 with the
@@ -192,8 +211,10 @@ it outside the AppImage as `build-pc/launcher/xenosaga-launcher -- build-pc/xeno
 `XENO_FFMPEG` move its folders and pick its ffmpeg. Testing hooks:
 `XENO_LAUNCHER_SCRIPT="down,ok,wait,..."` feeds actions and
 `XENO_LAUNCHER_SHOT_DIR=<dir>` saves each frame (works with
-`SDL_VIDEODRIVER=offscreen SDL_RENDER_DRIVER=software`). The Windows version
-is planned in `pc/windows/README.md`.
+`SDL_VIDEODRIVER=offscreen SDL_RENDER_DRIVER=software`);
+`XENO_LAUNCHER_FREE_MB=<n>` makes the free-space check see n MiB free, to
+show the "not enough free space" path without filling a disk. The Windows
+version is described in `pc/windows/README.md`.
 
 ## Mods folder
 

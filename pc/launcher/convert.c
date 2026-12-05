@@ -15,6 +15,7 @@
  * game's sound driver as it plays and has no file to convert.
  */
 #include <SDL.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -511,4 +512,60 @@ int conv_ffmpeg_works(const char *ffmpeg)
     while (lp_proc_readline(p, line, sizeof(line)))
         any = 1;
     return lp_proc_wait(p) == 0 && any;
+}
+
+long long conv_need(const Conv *c)
+{
+    double in[2] = { 0, 0 }, miss[2] = { 0, 0 };
+
+    for (int i = 0; c && i < c->n; i++) {
+        const Job *j = &c->jobs[i];
+        int k = j->f.kind == MEDIA_MOVIE || j->f.kind == MEDIA_MOVIE_IPU ? 0 : 1;
+
+        in[k] += j->f.size;
+        if (j->state != 4 && j->state != 2)
+            miss[k] += j->f.size;
+    }
+    return (long long)((in[0] > 0 ? NEED_MOVIES * (miss[0] / in[0]) : 0) +
+                       (in[1] > 0 ? NEED_MUSIC * (miss[1] / in[1]) : 0));
+}
+
+/* ---- free space ---- */
+
+/* "6.5 GB" (rounded up when up, else down) or "620 MB", in the units
+ * Windows Explorer shows (1 GB = 1024^3 bytes). */
+static void size_text(char *out, size_t n, long long b, int up)
+{
+    const double gb = 1024.0 * 1024.0 * 1024.0, mb = 1024.0 * 1024.0;
+
+    if (b >= (long long)gb)
+        snprintf(out, n, "%.1f GB", (up ? ceil(b * 10 / gb) : floor(b * 10 / gb)) / 10);
+    else
+        snprintf(out, n, "%.0f MB", up ? ceil(b / mb) : floor(b / mb));
+}
+
+int space_check(const char *dir, long long need, const char *what, char *msg, size_t n)
+{
+    const char *fake = getenv("XENO_LAUNCHER_FREE_MB");
+    long long avail, want;
+    char a[32], b[32];
+
+    if (lp_mkdirs(dir) != 0 || !lp_writable_dir(dir)) {
+        snprintf(msg, n, "Cannot %s: the launcher cannot write to %s. Check that the folder is not read-only "
+                 "and the drive is not write-protected, then start the launcher again.", what, dir);
+        return 0;
+    }
+    if (need <= 0)
+        return 1;
+    avail = fake && *fake ? strtoll(fake, NULL, 10) * 1024 * 1024 : lp_free_space(dir);
+    if (avail < 0)
+        return 1;               /* unknown: go ahead, as before this check */
+    want = need + need / 10 + (256LL << 20);    /* a margin: 10% and 256 MB */
+    if (avail >= want)
+        return 1;
+    size_text(a, sizeof(a), want, 1);
+    size_text(b, sizeof(b), avail, 0);
+    snprintf(msg, n, "Not enough free space to %s: this needs %s, and %s is free on the drive that holds %s. "
+             "Free some space there, then start the launcher again.", what, a, b, dir);
+    return 0;
 }

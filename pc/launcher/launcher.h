@@ -35,6 +35,9 @@ int lp_remove(const char *path);
 int lp_cpus(void);
 void lp_setenv(const char *name, const char *value);    /* NULL value unsets */
 int lp_writable_dir(const char *path);
+/* Bytes this user may still write on the drive that holds path (or its
+ * nearest existing parent folder); -1 when it cannot be read. */
+long long lp_free_space(const char *path);
 
 typedef struct LpProc LpProc;
 /* Starts argv[0] (searched on PATH); stdin / stdout become pipes when asked,
@@ -100,6 +103,24 @@ typedef struct ConvStatus {
 void conv_status(Conv *c, ConvStatus *s);
 void conv_free(Conv *c);    /* cancels and waits for running jobs */
 int conv_ffmpeg_works(const char *ffmpeg);
+/* Bytes the jobs still to do will write (measured sizes, scaled by what is missing). */
+long long conv_need(const Conv *c);
+
+/* ---- free space and writable folders, before each heavy first-run step ---- */
+/* What the steps write, measured on the Windows HD package (2026-12-04):
+ * mods/Original/movies (110 files) and music (148), hd-text/c1, c2, c3, and
+ * the HD texture pack (the larger, AI-upscaled one; build-pack --fast writes
+ * 2.33 GiB) plus the work folder build-pack fills while it runs (hd-tex.work:
+ * 8,546 files read from the disc, deleted at the end). */
+#define NEED_MOVIES     6101598420LL
+#define NEED_MUSIC      225667565LL
+#define NEED_HD_TEXT    330302219LL
+#define NEED_HD_TEX     (2644846855LL + 1205556320LL)
+/* 1 when dir can be written and its drive has need bytes plus a margin free.
+ * Otherwise 0 and msg says, for the step named by what ("convert the movies
+ * and music"), what is wrong: the folder, or the space needed and free.
+ * XENO_LAUNCHER_FREE_MB=<n> pretends n MiB are free (testing). */
+int space_check(const char *dir, long long need, const char *what, char *msg, size_t n);
 
 /* ---- hdprep.c: the HD package's first-run steps ---- */
 typedef struct HdPrep HdPrep;
@@ -107,7 +128,7 @@ typedef struct HdPrepStatus {
     int started, finished, failed;
     double fraction;            /* 0..1 over the steps planned */
     char what[200];             /* the renderer's current step */
-    char error[300];
+    char error[800];
     unsigned seconds;
 } HdPrepStatus;
 int hdprep_text_ready(const char *root);   /* <root>/hd-text/c1, c2, c3 exist */

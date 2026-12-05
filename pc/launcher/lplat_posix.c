@@ -12,6 +12,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -119,6 +120,29 @@ void lp_setenv(const char *name, const char *value)
 }
 
 int lp_writable_dir(const char *path) { return access(path, W_OK | X_OK) == 0; }
+
+long long lp_free_space(const char *path)
+{
+    char p[LP_PATH];
+    struct statvfs s;
+
+    snprintf(p, sizeof(p), "%s", path);
+    for (;;) {
+        char *sl;
+
+        if (statvfs(p, &s) == 0)
+            return (long long)s.f_bavail * (long long)s.f_frsize;
+        if (!(sl = strrchr(p, '/')))
+            return -1;
+        if (sl == p) {
+            if (!p[1])
+                return -1;
+            p[1] = 0;           /* up to "/" */
+        } else {
+            *sl = 0;
+        }
+    }
+}
 
 struct LpProc {
     pid_t pid;

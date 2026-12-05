@@ -12,6 +12,10 @@
  * its other output goes to the log. <hd root> is the launcher's folder when
  * it is writable, else the data folder.
  *
+ * Before each step the launcher checks that <hd root> can be written and
+ * that its drive has room (space_check, convert.c); when it does not, the
+ * step does not start and the status error says what is needed.
+ *
  * hd_gpu_check() runs "xrender gpu-check": whether this PC can run the HD
  * renderer at all (Direct3D 12 feature level 12_0, shader model 6.5).
  */
@@ -135,6 +139,20 @@ static int run_step(HdPrep *h, int step, const char *const argv[])
     return rc;
 }
 
+/* Before a step: <root> can be written and its drive has room for what the
+ * step writes (launcher.h's measured sizes); else the step does not start. */
+static int room_for(HdPrep *h, long long need, const char *what)
+{
+    char msg[sizeof(h->st.error)];
+
+    if (space_check(h->root, need, what, msg, sizeof(msg)))
+        return 1;
+    SDL_LockMutex(h->lock);
+    snprintf(h->st.error, sizeof(h->st.error), "%s", msg);
+    SDL_UnlockMutex(h->lock);
+    return 0;
+}
+
 static int worker(void *arg)
 {
     HdPrep *h = arg;
@@ -145,13 +163,13 @@ static int worker(void *arg)
         const char *argv[] = { h->xrender, "build-text", "--iso", h->iso, "--out", out, NULL };
 
         hd_path(out, sizeof(out), h->root, "hd-text");
-        failed |= run_step(h, STEP_TEXT, argv) != 0;
+        failed |= !room_for(h, NEED_HD_TEXT, "build the HD text") || run_step(h, STEP_TEXT, argv) != 0;
     }
     if (h->want[STEP_TEX] && !failed && !SDL_AtomicGet(&h->cancel)) {
         const char *argv[] = { h->xrender, "build-pack", "--fast", "--iso", h->iso, "--out", out, NULL };
 
         hd_path(out, sizeof(out), h->root, "hd-tex");
-        failed |= run_step(h, STEP_TEX, argv) != 0;
+        failed |= !room_for(h, NEED_HD_TEX, "build the HD texture pack") || run_step(h, STEP_TEX, argv) != 0;
     }
     SDL_LockMutex(h->lock);
     h->st.failed = failed || SDL_AtomicGet(&h->cancel);
