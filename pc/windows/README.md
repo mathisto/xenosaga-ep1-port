@@ -41,7 +41,7 @@ it bit-field structs differ.
 | Launcher UI, disc reader, first-run conversion (`pc/launcher/launcher.c`, `disc.c`, `convert.c`) | Portable C + SDL2, shared with Linux. |
 | Launcher OS layer for Windows (`pc/launcher/lplat_win32.c`) | Folders, `CreateProcess` with pipes for ffmpeg (each child inherits only its own three handles), drive list for the file browser, portable layout: settings, saves and `convert.log` in `user\` and mods in `mods\` next to the exe when that folder is writable, else `%APPDATA%` / `%LOCALAPPDATA%`. |
 | Launcher build | `TARGET=win32 SDL2_MINGW=build-win/sdk/sdl2/SDL2-2.32.10 pc/launcher/build.sh` → `build-win/launcher/xenosaga-launcher.exe`. **32-bit**, like the game, so one `SDL2.dll` serves both exes. Needs only Windows 10+ system DLLs (UCRT) and `SDL2.dll`. |
-| UTF-8 paths, DPI | `launcher.manifest` sets the process code page to UTF-8 (so `fopen` / `-A` APIs take UTF-8 paths, Windows 10 1903+) and per-monitor DPI awareness; `build.sh` links it in through `launcher.rc`. |
+| UTF-8 paths, DPI | `launcher.manifest` sets the process code page to UTF-8 (so `fopen` / `-A` APIs take UTF-8 paths, Windows 10 1903+) and per-monitor DPI awareness; `build.sh` links it in through `launcher.rc`, and `game.rc` puts the same manifest in `xenosaga-game.exe`. Tested from a non-ASCII folder: see "Install folders with non-ASCII names" below. |
 | Package | `pc/windows/make_zip.sh` → `dist/Xenosaga-PC-<commit>-windows.zip` (folder `Xenosaga-PC\`: `Xenosaga.exe` = launcher, `SDL2.dll`, BtbN ffmpeg 8.1 win64 GPL `ffmpeg.exe`/`ffprobe.exe`, licenses, `README.txt`). Adds `xenosaga-game.exe` from `GAME_EXE` (default `build-win/xenosaga-game.exe`) once it exists. |
 | Tested in Wine (11, Xvfb, scripted pad input) | Finds the disc through Wine's `Documents` folder, converts all 110 movies and 148 streams with the Windows ffmpeg, unlocks Launch, and tries to start `xenosaga-game.exe` (fails cleanly while it does not exist). Not yet run on real Windows. |
 | Game's mods lookup (`pc/src/pc_mods.c`) | Portable already (`Replacements` → `mods\<kind>` → `Original` → disc). |
@@ -128,11 +128,44 @@ Order of work: 6 (get it linking, stubs for the rest) → 1 and 2 (boot to the
 title screen) → 3 (movies, music) → 4, 5 → 8. Test in Wine first, then on a
 real Windows machine with an NVIDIA GPU.
 
+## Install folders with non-ASCII names (tested 2026-12-04)
+
+The package was run hidden from `Q:\Xenosaga\work\rel-polish\Jürgen ゼノサーガ\`
+(Latin-1 and Japanese, so outside this PC's ANSI code page), with the disc
+image reached through `Disc ディスク Ü.iso` in that folder (a hard link to
+the real image):
+
+- **Launcher** (`--prepare`): found its own folder (`GetModuleFileNameA`
+  under the UTF-8 code page) and used the portable layout, read and checked
+  the disc image, copied the loose files to `user\game\extracted-iso`,
+  wrote `user\launcher.ini` with the path as UTF-8, and converted all 110
+  movies and 148 streams with `ffmpeg.exe` (the `subfile:` input on the
+  non-ASCII image, the output in the non-ASCII `mods\Original`; the same
+  6,327,265,985 bytes as the HD package's). `GetDiskFreeSpaceExW` gave the
+  drive's free space for that folder and for a folder below it that did not
+  exist yet.
+- **Game** (`Xenosaga.exe --auto`, headless, to frame 3400): started from
+  the launcher, read the disc, used `user\memcard0`, played `NAMCO`,
+  `LOGO_MSI` and `PROLOGUE` from `mods\Original\movies` through `ffprobe.exe`
+  and `ffmpeg.exe`, and exited with code 0.
+- **HD renderer**: `xrender.exe` broke. It had no UTF-8 manifest, so its
+  `argv` came in the ANSI code page and every path argument failed
+  ("No mapping for the Unicode character exists in the target multi-byte
+  code page"): the HD text and texture steps failed, and live mode could
+  not take `--hd-text`. A "Jürgen" alone (inside cp1252) should fail too,
+  as `u8path` would read cp1252 bytes as UTF-8 (from the code; not run). Fixed in the renderer
+  repository (branch `utf8-paths`: `src/app/xrender.manifest`). With it,
+  `gpu-check`, `build-text`, a 20-texture `build-pack` and `live` (started
+  by the launcher, loading `hd-text` from the non-ASCII folder) worked.
+- **Not fixed**: the launcher's font has ASCII glyphs only, so its screens
+  show `?` for each other character of a path (the disc list, the mods
+  folder, error messages). Paths still work; only their display is
+  affected.
+
 ## Things to check on Windows
 
-- ffmpeg's `subfile,,start,N,end,M,,:C:\path\disc.iso` input (used by the
-  game and the conversion) with drive-letter paths and non-ASCII folder
-  names.
+- FFmpeg's `subfile,,start,N,end,M,,:C:\path\disc.iso` input with
+  drive-letter paths: works (above), including non-ASCII names.
 - The launcher's `lp_exec` waits for the game and returns its exit code, so
   Steam sees one process for the whole session.
 - Controller: SDL2's game controller database covers XInput and DualShock /

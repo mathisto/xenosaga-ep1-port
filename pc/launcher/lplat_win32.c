@@ -1,6 +1,5 @@
 /*
- * The launcher's OS layer for Windows (MinGW-w64). Not compiled or tested
- * yet: see pc/windows/README.md.
+ * The launcher's OS layer for Windows (MinGW-w64): see pc/windows/README.md.
  *
  * Paths are UTF-8 throughout: the executable carries a manifest with
  * <activeCodePage>UTF-8</activeCodePage> (pc/windows/launcher.manifest,
@@ -165,6 +164,37 @@ int lp_writable_dir(const char *path)
         return 0;
     CloseHandle(h);
     return 1;
+}
+
+/* GetDiskFreeSpaceExW on the nearest existing folder of path: the bytes this
+ * user may still write there (quotas included). */
+long long lp_free_space(const char *path)
+{
+    char p[LP_PATH];
+    wchar_t w[LP_PATH];
+    ULARGE_INTEGER avail;
+
+    snprintf(p, sizeof(p), "%s", path);
+    for (;;) {
+        char *s, *t;
+
+        if (lp_isdir(p) && MultiByteToWideChar(CP_UTF8, 0, p, -1, w, LP_PATH) > 0 &&
+            GetDiskFreeSpaceExW(w, &avail, NULL, NULL))
+            return (long long)avail.QuadPart;
+        s = strrchr(p, '\\');
+        t = strrchr(p, '/');
+        if (t > s)
+            s = t;
+        if (!s || s == p)
+            return -1;
+        if (s == p + 2 && p[1] == ':') {    /* "C:\a" goes up to "C:\", the last try */
+            if (!s[1])
+                return -1;
+            s[1] = 0;
+        } else {
+            *s = 0;
+        }
+    }
 }
 
 /* ---- processes ---- */

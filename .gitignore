@@ -10,12 +10,15 @@
 #                            the compilers and assemblers
 #   configure.py tools/      the build system
 #   README.md                how to build it
+#   README-decomp.md LICENSE the decompilation's own README; the PC port's license
 #   .github/                 the CI job that publishes the decomp.dev report
 #
 
 /*
 !/.gitignore
 !/README.md
+!/README-decomp.md
+!/LICENSE
 !/configure.py
 !/requirements.txt
 !/src/
@@ -116,3 +119,112 @@ __pycache__/
 
 # Event Theatre preview pack (frames from the game): distributed separately as an add-on
 /pc/data/theatre.pak
+
+# ------------------------------------------------------------ game data
+# Never the disc, the files copied off it, anything made from it, or what a
+# player's run writes: the launcher's first-run steps (pc/launcher: mods/,
+# user/, hd-text/, hd-tex/), the game's saves and memory cards, captures.
+# These apply in every folder let in above, pc/ included. Nothing tracked
+# matches them (git ls-files -ci --exclude-standard prints nothing); a file
+# that must be tracked anyway needs a "!" line here, not "git add -f".
+# Bracketed letters match either case, since the disc spells its names in
+# capitals and git compares case on Linux.
+
+# disc images
+*.[iI][sS][oO]
+*.[bB][iI][nN]
+*.[cC][uU][eE]
+*.[iI][mM][gG]
+*.[mM][dD][fF]
+*.[mM][dD][sS]
+*.[nN][rR][gG]
+*.[cC][hH][dD]
+*.[cC][sS][oO]
+*.[zZ][sS][oO]
+
+# the EE program, overlays and IOP modules copied off the disc
+# (<data>/game/extracted-iso)
+[sS][lL][uU][sS][_-]*
+[sS][yY][sS][tT][eE][mM].[cC][nN][fF]
+*.[eE][lL][fF]
+*.[oO][vV][lL]
+*.[iI][rR][xX]
+extracted-iso/
+
+# the disc's media and containers, and the conversion's MP4 and Ogg files
+*.[pP][sS][sS]
+*.[iI][pP][uU]
+*.[vV][dD][sS]
+*.[vV][dD][mM]
+*.[aA][dD][sS]
+*.[lL][eE][xX]
+*.[xX][tT][xX]
+*.[tT][eE][xX]
+*.[tT][mM]2
+*.mp4
+*.mkv
+*.webm
+*.mov
+*.m4v
+*.avi
+*.ogg
+*.opus
+*.flac
+*.wav
+*.mp3
+*.m4a
+*.aac
+*.part
+
+# the HD packs (xrender build-text, build-pack and their work folders),
+# texture packs and the Event Theatre preview pack
+hd-text/
+hd-tex/
+hd-tex.part/
+hd-tex.work/
+*.dds
+*.pak
+
+# the folders a run fills: converted media and replacements, settings and
+# logs, saves and memory cards
+mods/
+user/
+saves/
+memcard*/
+autosave/
+*.ps2
+*.mcd
+*.mcr
+*.max
+*.psu
+*.sps
+*.xps
+*.log
+launcher.ini
+
+# captures, frames and tables made from game content
+*.xrfr
+*.ppm
+*.pgm
+*.pam
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.tga
+*.bmp
+*.gif
+*.exr
+*.npy
+*.npz
+*.jsonl
+*.csv
+
+# archives (releases are built into dist/, outside the allowlist)
+*.zip
+*.7z
+*.rar
+*.tar
+*.gz
+*.xz
+*.zst

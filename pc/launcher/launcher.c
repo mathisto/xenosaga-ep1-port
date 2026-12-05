@@ -45,7 +45,16 @@
  * --prepare runs the first-run steps without a window and exits: the disc
  * check, the loose files, the conversion and the HD steps, with progress on
  * stdout ("convert ...", "hd ...", then "done" or "error ..."); exit 0 when
- * all of it is in place. With --hd it includes the HD steps.
+ * all of it is in place, 1 for the disc, 2 when an HD step failed, 3 when
+ * the conversion could not start. With --hd it includes the HD steps.
+ *
+ * Before each heavy step (the conversion, the HD text, the HD texture pack)
+ * the launcher checks that its folder can be written and that the drive has
+ * the measured size of what the step writes plus a margin (space_check,
+ * launcher.h's NEED_*). When it does not, the step does not start and the
+ * setup panel (or --prepare's "error" line) says how much is needed and how
+ * much is free. XENO_LAUNCHER_FREE_MB=<n> pretends n MiB are free, to show
+ * that path without filling a disk.
  *
  * Shared conversions: launcher.ini's shared_mods=<another install's mods
  * folder> (relative to the launcher's folder, or absolute) is used read-only
@@ -1005,7 +1014,7 @@ reload:
 static int choose_disc(const char *why)
 {
     int sel = 0;
-    char err[200];
+    char err[800];
 
     snprintf(err, sizeof(err), "%s", why ? why : "");
     background();
@@ -1072,7 +1081,8 @@ static int choose_disc(const char *why)
 
 static Conv *conv;
 static int setup_state;         /* 0 nothing to do, 1 converting, 2 done this run, 3 failed */
-static char setup_msg[300];
+static char setup_msg[800];
+static int setup_blocked;       /* a step did not start: no room, or a folder that cannot be written */
 static HdPrep *hdprep;          /* the HD text and texture steps (after the conversion) */
 static int hd_gpu = -1;         /* xrender gpu-check: -1 not run, 0 failed, 1 fine */
 static char hd_gpu_msg[300];
@@ -1169,6 +1179,7 @@ static int prepare(char *err, size_t errsize)
     hdprep = NULL;
     setup_state = 0;
     setup_msg[0] = 0;
+    setup_blocked = 0;
     if (disc_open(&d, set.disc, err, errsize) != 0)
         return -1;
     if (disc_verify(&d, err, errsize) != 0) {     /* a bad rip or a modified image: say so before any work */
@@ -1179,6 +1190,10 @@ static int prepare(char *err, size_t errsize)
         char p[LP_PATH];
         FILE *f;
 
+        if (!space_check(data_dir, 0, "copy the game files from the disc", err, errsize)) {
+            disc_close(&d);
+            return -1;
+        }
         if (headless) {
             printf("extract Reading the game files from the disc\n");
             fflush(stdout);
@@ -1221,6 +1236,19 @@ static int prepare(char *err, size_t errsize)
                      "ffmpeg was not found, so the movies and music could not be converted. "
                      "The game still plays them from the disc.");
             return 0;
+        }
+        {   /* the conversion's folder can be written and its drive has room */
+            char dir[LP_PATH + 16];
+            size_t k;
+
+            snprintf(dir, sizeof(dir), "%s%cOriginal", mods_dir, LP_SEP);
+            if (!space_check(dir, conv_need(conv), "convert the movies and music", setup_msg, sizeof(setup_msg))) {
+                k = strlen(setup_msg);
+                snprintf(setup_msg + k, sizeof(setup_msg) - k, " Until then the game plays them from the disc.");
+                setup_state = 3;
+                setup_blocked = 1;
+                return 0;
+            }
         }
         setup_state = 1;
         setup_start = SDL_GetTicks();
@@ -1489,7 +1517,7 @@ static int options(void)
     int hd_row = hd_available();
 
     for (;;) {
-        char v[160], err[200];
+        char v[160], err[800];
         float y = 176;
         /* the HUD row only matters past 16:9 */
         int hud_row = ws_ratio() > 16.0 / 9.0 + 0.01;
@@ -1877,7 +1905,7 @@ static void paths(void)
 /* --prepare: the first-run steps without a window, progress on stdout. 0 when all is in place. */
 static int prepare_headless(void)
 {
-    char err[300] = "";
+    char err[800] = "";
     Uint32 last = 0;
     HdPrepStatus h;
 
@@ -1916,6 +1944,11 @@ static int prepare_headless(void)
         conv_status(conv, &s);
         if (s.failed)
             printf("warning %d file(s) could not be converted (%s)\n", s.failed, log_path);
+    }
+    if (setup_state == 3 && setup_blocked) {     /* the conversion did not start */
+        printf("error %s\n", setup_msg);
+        fflush(stdout);
+        return 3;
     }
     if (setup_state == 3)
         printf("warning %s\n", setup_msg);
@@ -1965,7 +1998,7 @@ static void close_window_safely(void)
 int main(int argc, char **argv)
 {
     const char *game_argv[64];
-    char game_default[LP_PATH], err[300] = "";
+    char game_default[LP_PATH], err[800] = "";
     int auto_start = 0, ng = 0, go, prepare_only = 0;
     char arg_err[300] = "";
 
