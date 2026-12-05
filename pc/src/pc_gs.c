@@ -1423,12 +1423,20 @@ static int ws_squeeze_prim(GsCmd *cmd, int n)
      * the screen), easing to none at 4/3 of it, so its squeezed width
      * 3/4 w + 7/4 (W - w) grows smoothly and covers the whole 16:9 from
      * W = 8/7 w on; and it keeps the game's scissor. Also past the top and
-     * bottom: not the menus' translucent help band (wider than the screen). */
+     * bottom: not the menus' translucent help band (wider than the screen).
+     * One about the screen's size covers the whole wide screen at once: a
+     * tint that shakes with the screen (R-Cannon's yellow flash, 2-4% past
+     * the edges, at times exactly the screen's width and past the top or
+     * bottom only) stayed a 4:3 box on the ramp. Not a picture of exactly
+     * the screen's size (past no edge), which keeps its shape. */
     sq = WS_SQUEEZE;
-    if (st->tme && st->abe && x0 < 0.0f && x1 > w && ys0 <= 0.0f && ys1 >= hs) {
+    if (st->tme && st->abe && x0 <= 0.0f && x1 >= w && ys0 <= 0.0f && ys1 >= hs &&
+        ((x0 < 0.0f && x1 > w) || ys0 < 0.0f || ys1 > hs)) {
         /* (1.75 at 16:9: (1 - sq) / (8/7 - 1), so it covers the screen from 8/7 of it on) */
         float wp = x1 - x0, sw = WS_SQUEEZE * w + (wp - w) * (pc_ws_k43 ? 1.75f : (1.0f - WS_SQUEEZE) * 7.0f);
 
+        if (sw < w)
+            sw = w;
         sq = sw / wp;
         if (sq > 1.0f)
             sq = 1.0f;
