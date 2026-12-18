@@ -31,7 +31,7 @@
  * for 10 s.
  *
  * Version history:
- *   1  phase 3 (scene-capture fb96104).
+ *   1  phase 3 (scene-capture e63a47a).
  *   2  phase 4: ScnRingHeader gains reader_pid and writer_flags (from its
  *      padding; the header stays 4 KiB); ScnTickHeader.pad[0] becomes flags
  *      (SCN_WRITER_*). A version 1 stream reads as version 2 with all three 0.
